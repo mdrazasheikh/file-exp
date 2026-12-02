@@ -98,6 +98,8 @@ The data dir and the root must not contain each other. If they do, startup fails
 - Rescans are incremental. A row is rewritten only when its size, mtime or flags changed, so downloading a file updates its cloud-only status. Files that are gone get removed.
 - **Safety:** if the root can't be listed, or is empty while the index isn't (for example, OneDrive isn't mounted), the scan is marked failed and **nothing is removed**. If a subfolder can't be listed, its indexed files are kept.
 
+**Documents and subcategories:** *documents* groups *text* (Word, txt, Markdown, e-books, …), *pdfs*, *presentations* and *spreadsheets*. In Search, filter by the whole group or by one subcategory; Stats shows the group total with its subcategories below. The other categories have no subcategories.
+
 **Packages category:** installers, app packages and disk images (`.exe`, `.msi`, `.dmg`, `.pkg`, `.iso`, `.deb`, `.apk`, `.jar`, …; the full list is `PACKAGE_EXTS` in `crates/core/src/category.rs`) have their own category. Filter for it in Search, or see the total on Stats. They are indexed by name and metadata, including cloud-only ones; their contents aren't unpacked. Generic extensions such as `.bin` and `.img` stay in *other*. macOS `.app` and folder-style `.pkg` bundles are folders, so their files are listed individually.
 
 ## How content indexing works

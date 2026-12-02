@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 pub struct CatView {
     pub name: &'static str,
+    pub sub: bool,
     pub href: String,
     pub count: String,
     pub size: String,
@@ -46,11 +47,12 @@ pub async fn page(State(state): State<Arc<AppState>>) -> WebResult {
         None => "never".into(),
     };
     let cats = s
-        .by_category
+        .category_rows()
         .iter()
         .map(|c| CatView {
-            name: c.category.as_str(),
-            href: format!("/?{}", view::qs([("cat", c.category.as_str())])),
+            name: c.filter.as_str(),
+            sub: c.filter.is_sub(),
+            href: format!("/?{}", view::qs([("cat", c.filter.as_str())])),
             count: human::count(c.count),
             size: human::size(c.size),
             pct: human::pct(c.size, s.size),

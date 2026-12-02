@@ -74,10 +74,7 @@ fn is_date_part(t: &str) -> bool {
 /// Categories where "versions" are meaningful. Media and code produce noise
 /// (IMG_0001…, index.js…), so they get no version key.
 pub fn has_versions(c: Category) -> bool {
-    matches!(
-        c,
-        Category::Documents | Category::Spreadsheets | Category::Presentations | Category::Pdfs
-    )
+    c.in_document_group()
 }
 
 /// Version-family key: the normalized stem with version markers removed, e.g.

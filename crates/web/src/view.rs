@@ -96,7 +96,7 @@ impl From<&FileRow> for FileView {
             folder_href: browse_href(&f.rec.parent),
             size: human::size(f.rec.size),
             modified: ts(f.rec.modified),
-            category: f.rec.category.as_str().into(),
+            category: f.rec.category.label().into(),
             cloud: f.rec.is_dataless,
             snippet: String::new(),
             tags: vec![],

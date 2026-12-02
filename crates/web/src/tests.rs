@@ -454,3 +454,29 @@ async fn refuses_null_origin() {
     let resp = router(s).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn documents_group_filters_with_subcategories() {
+    let (s, _d) = state();
+    for (cat, results) in [("documents", 6), ("text", 5), ("pdfs", 1), ("video", 1)] {
+        let (_, body) = get(&s, &format!("/?cat={cat}"), HOST).await;
+        assert!(body.contains(&format!("{results} results")), "{cat}");
+        assert!(
+            body.contains(&format!("<option value=\"{cat}\" selected>")),
+            "{cat}"
+        );
+    }
+    let (_, body) = get(&s, "/?cat=pdfs", HOST).await;
+    assert!(body.contains("<td>documents › pdfs</td>"));
+}
+
+#[tokio::test]
+async fn stats_nest_subcategories_under_documents() {
+    let (s, _d) = state();
+    let (_, body) = get(&s, "/stats", HOST).await;
+    let pos = |cat: &str| body.find(&format!("href=\"/?cat={cat}\"")).expect(cat);
+    let (video, docs, pdfs, text) = (pos("video"), pos("documents"), pos("pdfs"), pos("text"));
+    assert!(video < docs, "video is largest");
+    assert!(docs < text && docs < pdfs, "parent row first");
+    assert!(!body.contains("cat=spreadsheets"), "empty ones are hidden");
+}

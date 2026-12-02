@@ -3,7 +3,7 @@ use crate::AppState;
 use crate::view::{self, FileView, PageLink};
 use askama::Template;
 use axum::extract::{Query, State};
-use oe_core::{Category, human};
+use oe_core::{CategoryFilter, human};
 use oe_store::{SearchQuery, SortKey};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -63,7 +63,7 @@ impl Params {
     pub fn to_query(&self) -> SearchQuery {
         SearchQuery {
             text: opt(&self.q).unwrap_or("").to_string(),
-            category: opt(&self.cat).and_then(|c| c.parse::<Category>().ok()),
+            category: opt(&self.cat).and_then(|c| c.parse::<CategoryFilter>().ok()),
             ext: opt(&self.ext).map(str::to_string),
             min_size: mb(opt(&self.min_mb)),
             max_size: mb(opt(&self.max_mb)),
@@ -102,7 +102,7 @@ pub struct SortHeader {
 struct SearchPage {
     nav: Nav,
     p: Params,
-    categories: Vec<&'static str>,
+    categories: Vec<CategoryFilter>,
     headers: Vec<SortHeader>,
     files: Vec<FileView>,
     total: String,
@@ -127,7 +127,7 @@ fn sort_rows(rows: &mut [oe_store::FileRow], key: SortKey, desc: bool) {
             SortKey::Folder => a.parent.to_lowercase().cmp(&b.parent.to_lowercase()),
             SortKey::Size => a.size.cmp(&b.size),
             SortKey::Modified => a.modified.cmp(&b.modified),
-            SortKey::Category => a.category.as_str().cmp(b.category.as_str()),
+            SortKey::Category => a.category.label().cmp(b.category.label()),
         };
         if desc { o.reverse() } else { o }
     });
@@ -288,7 +288,7 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
         all_tags,
         back,
         nav: Nav::new(&state, &store, "search"),
-        categories: Category::ALL.iter().map(|c| c.as_str()).collect(),
+        categories: CategoryFilter::all().collect(),
         headers,
         files: res
             .items

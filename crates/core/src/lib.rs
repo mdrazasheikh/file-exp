@@ -8,6 +8,6 @@ pub mod normalize;
 pub mod record;
 pub mod related;
 
-pub use category::Category;
+pub use category::{Category, CategoryFilter};
 pub use config::Config;
 pub use record::FileRecord;

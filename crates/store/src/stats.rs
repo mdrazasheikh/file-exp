@@ -1,11 +1,20 @@
 use crate::dirs::{DIR_COLS, DirRow, dir_row};
 use crate::files::{FILE_COLS, FileRow, file_row};
 use crate::{Result, Store};
-use oe_core::Category;
+use oe_core::{Category, CategoryFilter};
 
 #[derive(Debug, Clone)]
 pub struct CategoryStat {
     pub category: Category,
+    pub count: u64,
+    pub size: u64,
+    pub dataless: u64,
+}
+
+/// One line of the category table: a group total or a single category.
+#[derive(Debug, Clone)]
+pub struct CategoryRow {
+    pub filter: CategoryFilter,
     pub count: u64,
     pub size: u64,
     pub dataless: u64,
@@ -18,6 +27,39 @@ pub struct Stats {
     pub dataless: u64,
     pub dataless_size: u64,
     pub by_category: Vec<CategoryStat>,
+}
+
+impl Stats {
+    /// Non-empty categories, largest first; subcategories follow their group's total.
+    pub fn category_rows(&self) -> Vec<CategoryRow> {
+        let row = |c: &CategoryStat| CategoryRow {
+            filter: CategoryFilter::One(c.category),
+            count: c.count,
+            size: c.size,
+            dataless: c.dataless,
+        };
+        let (docs, mut top): (Vec<_>, Vec<_>) = self
+            .by_category
+            .iter()
+            .map(row)
+            .partition(|r| r.filter.is_sub());
+        if !docs.is_empty() {
+            top.push(CategoryRow {
+                filter: CategoryFilter::AllDocuments,
+                count: docs.iter().map(|r| r.count).sum(),
+                size: docs.iter().map(|r| r.size).sum(),
+                dataless: docs.iter().map(|r| r.dataless).sum(),
+            });
+        }
+        top.sort_by_key(|r| std::cmp::Reverse(r.size));
+        if let Some(i) = top
+            .iter()
+            .position(|r| r.filter == CategoryFilter::AllDocuments)
+        {
+            top.splice(i + 1..i + 1, docs);
+        }
+        top
+    }
 }
 
 impl Store {
@@ -97,6 +139,15 @@ mod tests {
         let st = s.stats().unwrap();
         assert_eq!((st.files, st.size, st.dataless), (3, 45, 0));
         assert_eq!(st.by_category[0].category.as_str(), "pdfs");
+        let rows: Vec<_> = st
+            .category_rows()
+            .iter()
+            .map(|r| (r.filter.as_str(), r.count, r.size))
+            .collect();
+        assert_eq!(
+            rows,
+            [("documents", 2, 40), ("pdfs", 2, 40), ("images", 1, 5)]
+        );
         assert_eq!(s.largest_files(1).unwrap()[0].rec.name, "b.pdf");
         assert_eq!(s.largest_dirs(5).unwrap()[0].path, "d");
     }

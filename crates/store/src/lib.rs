@@ -20,7 +20,7 @@ pub use hashes::{ExactGroup, HashTask};
 pub use related::{CoModified, VersionFamily};
 pub use scans::{ScanCounts, ScanErrorRow, ScanKind, ScanRow, ScanStatus};
 pub use search::{DupeGroup, DupeSummary, Page, SearchQuery, SortKey};
-pub use stats::{CategoryStat, Stats};
+pub use stats::{CategoryRow, CategoryStat, Stats};
 pub use tags::{TagRow, TaggedPath, valid_tag_name};
 
 use rusqlite::Connection;

@@ -64,6 +64,14 @@ pub enum Category {
 }
 
 impl Category {
+    /// The subcategories of the "documents" group.
+    pub const DOCUMENT_GROUP: [Category; 4] = [
+        Category::Documents,
+        Category::Pdfs,
+        Category::Presentations,
+        Category::Spreadsheets,
+    ];
+
     pub const ALL: [Category; 11] = [
         Category::Documents,
         Category::Spreadsheets,
@@ -110,6 +118,22 @@ impl Category {
         }
     }
 
+    pub fn in_document_group(self) -> bool {
+        Category::DOCUMENT_GROUP.contains(&self)
+    }
+
+    /// Name shown to the user, with the group it belongs to.
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::Documents => "documents › text",
+            Category::Pdfs => "documents › pdfs",
+            Category::Presentations => "documents › presentations",
+            Category::Spreadsheets => "documents › spreadsheets",
+            c => c.as_str(),
+        }
+    }
+
+    /// Stored name (DB). `Documents` is stored as "documents" but shown as "text".
     pub fn as_str(self) -> &'static str {
         match self {
             Category::Documents => "documents",
@@ -124,6 +148,56 @@ impl Category {
             Category::Code => "code",
             Category::Other => "other",
         }
+    }
+}
+
+/// What can be filtered by: the whole "documents" group or a single category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoryFilter {
+    AllDocuments,
+    One(Category),
+}
+
+impl CategoryFilter {
+    /// Every filter in display order; subcategories follow their group.
+    pub fn all() -> impl Iterator<Item = CategoryFilter> {
+        std::iter::once(CategoryFilter::AllDocuments)
+            .chain(Category::DOCUMENT_GROUP.map(CategoryFilter::One))
+            .chain(
+                Category::ALL
+                    .into_iter()
+                    .filter(|c| !c.in_document_group())
+                    .map(CategoryFilter::One),
+            )
+    }
+
+    /// Name used in URLs and lists. "documents" is the group; its text files are "text".
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CategoryFilter::AllDocuments => "documents",
+            CategoryFilter::One(Category::Documents) => "text",
+            CategoryFilter::One(c) => c.as_str(),
+        }
+    }
+
+    pub fn is_sub(self) -> bool {
+        matches!(self, CategoryFilter::One(c) if c.in_document_group())
+    }
+
+    pub fn categories(self) -> Vec<Category> {
+        match self {
+            CategoryFilter::AllDocuments => Category::DOCUMENT_GROUP.to_vec(),
+            CategoryFilter::One(c) => vec![c],
+        }
+    }
+}
+
+impl FromStr for CategoryFilter {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        CategoryFilter::all()
+            .find(|f| f.as_str() == s)
+            .ok_or_else(|| format!("unknown category: {s}"))
     }
 }
 
@@ -172,5 +246,18 @@ mod tests {
             assert_eq!(c.as_str().parse::<Category>().unwrap(), c);
         }
         assert!("nope".parse::<Category>().is_err());
+    }
+
+    #[test]
+    fn filters_cover_every_category_and_round_trip() {
+        assert_eq!(CategoryFilter::all().count(), Category::ALL.len() + 1);
+        for f in CategoryFilter::all() {
+            assert_eq!(f.as_str().parse::<CategoryFilter>().unwrap(), f);
+        }
+        for c in Category::ALL {
+            assert!(CategoryFilter::all().any(|f| f == CategoryFilter::One(c)));
+            assert_eq!(c.label().starts_with("documents › "), c.in_document_group());
+        }
+        assert!("nope".parse::<CategoryFilter>().is_err());
     }
 }

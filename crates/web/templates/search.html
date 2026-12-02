@@ -17,7 +17,7 @@
       <label>Category
         <select name="cat">
           <option value="">All</option>
-          {% for c in categories %}<option value="{{ c }}" {% if p.cat.as_deref() == Some(c) %}selected{% endif %}>{{ c }}</option>{% endfor %}
+          {% for c in categories %}<option value="{{ c.as_str() }}" {% if p.cat.as_deref() == Some(c.as_str()) %}selected{% endif %}>{% if c.is_sub() %}&nbsp;&nbsp;&nbsp;{% endif %}{{ c.as_str() }}</option>{% endfor %}
         </select>
       </label>
       <label>Extension <input name="ext" value="{{ p.ext.as_deref().unwrap_or("") }}" placeholder="pdf" size="6"></label>

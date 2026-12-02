@@ -17,7 +17,7 @@
   <tbody>
   {% for c in cats %}
   <tr>
-    <td><a href="{{ c.href }}">{{ c.name }}</a></td>
+    <td{% if c.sub %} class="sub"{% endif %}><a href="{{ c.href }}">{{ c.name }}</a></td>
     <td class="num">{{ c.count }}</td><td class="num">{{ c.size }}</td>
     <td><meter min="0" max="100" value="{{ c.pct }}"></meter> {{ c.pct }}%</td>
     <td class="num">{{ c.cloud_pct }}%</td>

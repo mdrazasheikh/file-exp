@@ -1,6 +1,6 @@
 use crate::files::{FILE_COLS, FileRow, file_row};
 use crate::{Result, Store};
-use oe_core::Category;
+use oe_core::CategoryFilter;
 use oe_core::normalize::nfc_lower;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value;
@@ -42,7 +42,15 @@ impl SortKey {
             SortKey::Folder => "parent COLLATE NOCASE",
             SortKey::Size => "size",
             SortKey::Modified => "modified",
-            SortKey::Category => "category",
+            // Same order as `Category::label`: subcategories stay together.
+            SortKey::Category => {
+                "CASE category
+                   WHEN 'documents' THEN 'documents › text'
+                   WHEN 'pdfs' THEN 'documents › pdfs'
+                   WHEN 'presentations' THEN 'documents › presentations'
+                   WHEN 'spreadsheets' THEN 'documents › spreadsheets'
+                   ELSE category END"
+            }
         }
     }
 }
@@ -51,7 +59,7 @@ impl SortKey {
 pub struct SearchQuery {
     /// Free text; every whitespace-separated term must appear in the relative path.
     pub text: String,
-    pub category: Option<Category>,
+    pub category: Option<CategoryFilter>,
     pub ext: Option<String>,
     pub min_size: Option<u64>,
     pub max_size: Option<u64>,
@@ -130,8 +138,12 @@ fn where_clause(q: &SearchQuery) -> (String, Vec<Value>) {
         params.push(Value::Text(fts_terms.join(" ")));
     }
     if let Some(c) = q.category {
-        conds.push("category = ?".into());
-        params.push(Value::Text(c.as_str().into()));
+        let cats = c.categories();
+        conds.push(format!(
+            "category IN ({})",
+            vec!["?"; cats.len()].join(", ")
+        ));
+        params.extend(cats.iter().map(|c| Value::Text(c.as_str().into())));
     }
     if let Some(e) = &q.ext {
         conds.push("ext = ?".into());
@@ -308,6 +320,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{ScanKind, files::tests::rec};
+    use oe_core::Category;
 
     fn store() -> Store {
         let mut s = Store::open_in_memory().unwrap();
@@ -350,7 +363,7 @@ mod tests {
     fn filters_and_sorting() {
         let s = store();
         let mut sq = q("");
-        sq.category = Some(Category::Documents);
+        sq.category = Some(CategoryFilter::One(Category::Documents));
         sq.folder = Some("Work".into());
         assert_eq!(s.search(&sq).unwrap().total, 2);
 
@@ -370,6 +383,29 @@ mod tests {
     }
 
     #[test]
+    fn documents_group_filter_and_category_order() {
+        let s = store();
+        let mut sq = q("");
+        sq.category = Some(CategoryFilter::AllDocuments);
+        assert_eq!(s.search(&sq).unwrap().total, 5);
+
+        let mut sq = q("");
+        sq.sort = SortKey::Category;
+        let items = s.search(&sq).unwrap().items;
+        let labels: Vec<_> = items.iter().map(|r| r.rec.category.label()).collect();
+        assert!(labels.is_sorted(), "{labels:?}");
+        // SQL and `Category::label` must agree for every category.
+        for c in Category::ALL {
+            let sql = format!(
+                "SELECT {} FROM (SELECT ?1 AS category)",
+                SortKey::Category.column()
+            );
+            let label: String = s.conn.query_row(&sql, [c.as_str()], |r| r.get(0)).unwrap();
+            assert_eq!(label, c.label());
+        }
+    }
+
+    #[test]
     fn finds_probable_dupes() {
         let s = store();
         let sum = s.dupe_summary().unwrap();
@@ -386,7 +422,7 @@ mod tests {
         let all: Vec<i64> = (1..=6).collect();
         let mut sq = q("ignored text");
         assert_eq!(s.filter_ids(&sq, &all).unwrap().len(), 6);
-        sq.category = Some(Category::Images);
+        sq.category = Some(CategoryFilter::One(Category::Images));
         assert_eq!(s.filter_ids(&sq, &all).unwrap().len(), 1);
         assert!(s.filter_ids(&sq, &[]).unwrap().is_empty());
     }

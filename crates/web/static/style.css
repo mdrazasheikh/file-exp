@@ -48,6 +48,7 @@ table.files tr:hover td { background: var(--hover); }
 table.files.compact td { padding: 4px 10px; }
 td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 td.date { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
+table.files td.sub { padding-left: 32px; }
 td.name { word-break: break-word; }
 td.folder { color: var(--muted); word-break: break-word; max-width: 360px; }
 td.folder a { color: var(--muted); }

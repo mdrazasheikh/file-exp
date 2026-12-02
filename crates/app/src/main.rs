@@ -275,10 +275,11 @@ fn print_stats(store: &Store) -> Result<()> {
         None => println!("no successful scan yet — run `onedrive-explorer scan`"),
     }
     println!();
-    for c in &s.by_category {
+    for c in s.category_rows() {
+        let indent = if c.filter.is_sub() { "  " } else { "" };
         println!(
-            "  {:<14} {:>10} files  {:>10}",
-            c.category.as_str(),
+            "  {:<16} {:>10} files  {:>10}",
+            format!("{indent}{}", c.filter.as_str()),
             human::count(c.count),
             human::size(c.size)
         );
