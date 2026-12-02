@@ -18,7 +18,7 @@ pub struct UpsertOutcome {
 }
 
 pub(crate) const FILE_COLS: &str = "id, path, parent, name, stem, ext, name_norm, size, created, \
-     modified, flags, is_dataless, category, first_seen";
+     modified, flags, is_dataless, category, first_seen, stem_norm, base_stem";
 
 pub(crate) fn file_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FileRow> {
     let cat: String = r.get(12)?;
@@ -37,6 +37,8 @@ pub(crate) fn file_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FileRow> {
             flags: r.get(10)?,
             is_dataless: r.get(11)?,
             category: cat.parse().unwrap_or(Category::Other),
+            stem_norm: r.get::<_, Option<String>>(14)?.unwrap_or_default(),
+            base_stem: r.get(15)?,
         },
         first_seen: r.get(13)?,
     })
@@ -59,8 +61,9 @@ impl Store {
             )?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO files(path, path_norm, parent, name, stem, ext, name_norm, size,
-                 created, modified, flags, is_dataless, category, first_seen, last_seen_scan)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                 created, modified, flags, is_dataless, category, first_seen, last_seen_scan,
+                 stem_norm, base_stem)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
             )?;
             for r in recs {
                 let existing: Option<(i64, u64, Option<i64>, u32)> = lookup
@@ -103,7 +106,9 @@ impl Store {
                             r.is_dataless,
                             r.category.as_str(),
                             ts,
-                            scan_id
+                            scan_id,
+                            r.stem_norm,
+                            r.base_stem
                         ])?;
                         out.added += 1;
                     }
@@ -136,6 +141,37 @@ impl Store {
             .conn
             .execute("DELETE FROM files WHERE last_seen_scan <> ?1", [scan_id])?;
         Ok(n as u64)
+    }
+
+    /// Fill derived columns (`stem_norm`, `base_stem`) for rows indexed before they existed.
+    /// Recomputed from the stored name with the same pure functions used at scan time.
+    pub(crate) fn backfill_derived(&mut self) -> Result<u64> {
+        let todo: Vec<(i64, String, String)> = {
+            let mut st = self
+                .conn
+                .prepare("SELECT id, stem, category FROM files WHERE stem_norm IS NULL")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        if todo.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut up =
+                tx.prepare("UPDATE files SET stem_norm = ?2, base_stem = ?3 WHERE id = ?1")?;
+            for (id, stem, cat) in &todo {
+                let cat = cat.parse().unwrap_or(Category::Other);
+                up.execute(params![
+                    id,
+                    oe_core::normalize::normalize_stem(stem),
+                    oe_core::related::version_base(stem, cat)
+                ])?;
+            }
+        }
+        tx.commit()?;
+        tracing::info!(rows = todo.len(), "backfilled related-file keys");
+        Ok(todo.len() as u64)
     }
 
     pub fn file(&self, id: i64) -> Result<Option<FileRow>> {

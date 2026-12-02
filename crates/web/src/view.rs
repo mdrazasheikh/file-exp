@@ -47,7 +47,23 @@ pub fn browse_href(path: &str) -> String {
     }
 }
 
+pub struct TagChip {
+    pub name: String,
+    pub href: String,
+}
+
+pub fn chips(names: &[String]) -> Vec<TagChip> {
+    names
+        .iter()
+        .map(|n| TagChip {
+            name: n.clone(),
+            href: tag_href(n),
+        })
+        .collect()
+}
+
 pub struct FileView {
+    pub id: i64,
     pub href: String,
     pub name: String,
     pub path: String,
@@ -59,11 +75,14 @@ pub struct FileView {
     pub cloud: bool,
     /// Content-search snippet: already HTML-escaped by tantivy, highlights in `<mark>`.
     pub snippet: String,
+    /// User tags (from our DB), shown as chips.
+    pub tags: Vec<TagChip>,
 }
 
 impl From<&FileRow> for FileView {
     fn from(f: &FileRow) -> Self {
         FileView {
+            id: f.id,
             href: format!("/file/{}", f.id),
             name: f.rec.name.clone(),
             path: f.rec.path.clone(),
@@ -78,6 +97,7 @@ impl From<&FileRow> for FileView {
             category: f.rec.category.as_str().into(),
             cloud: f.rec.is_dataless,
             snippet: String::new(),
+            tags: vec![],
         }
     }
 }
@@ -173,4 +193,8 @@ pub fn crumbs(path: &str) -> Vec<Crumb> {
         });
     }
     out
+}
+
+pub fn tag_href(name: &str) -> String {
+    format!("/?{}", qs([("tag", name)]))
 }

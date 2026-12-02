@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Versions &amp; series{% endblock %}
+{% block content %}
+<h1>Versions &amp; series</h1>
+<p class="muted">Documents in the same folder whose names differ only by version markers (v2, final, draft, rev 3, “(2)”…) or dates — so both edited versions and dated series (monthly statements, invoices) appear here. {{ total }} groups, most recently changed first. Media and code files are not grouped.</p>
+{% include "_pager.html" %}
+{% for fam in families %}
+<section class="group">
+  <h3>{{ fam.name }} <span class="muted">· {{ fam.files.len() }} files in <a href="{{ fam.folder_href }}">{{ fam.folder }}</a></span></h3>
+  <table class="files compact">
+    {% for f in fam.files %}
+    <tr>
+      <td class="name"><a href="{{ f.href }}">{{ f.name }}</a>{% if f.cloud %} <span class="badge">cloud</span>{% endif %}</td>
+      <td class="num">{{ f.size }}</td>
+      <td class="date">{{ f.modified }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% else %}
+<p class="muted">No version families found.</p>
+{% endfor %}
+{% include "_pager.html" %}
+{% endblock %}

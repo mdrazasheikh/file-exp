@@ -36,10 +36,10 @@ The ONLY place the app writes is its data dir: `~/Library/Application Support/on
 ## Architecture (Cargo workspace)
 | Crate | Role | May touch source tree? |
 |---|---|---|
-| `crates/core` (`oe-core`) | Domain types: `FileRecord`, `Category`, `Config`, name normalization, categorization, ignore rules. No I/O. | No |
+| `crates/core` (`oe-core`) | Domain types: `FileRecord`, `Category`, `Config`, name normalization, categorization, ignore rules, related-file keys. No I/O. | No |
 | `crates/source` (`oe-source`) | `SourceTree` trait + `ReadOnlyRoot` impl (+ test fixtures). Only crate allowed to touch the tree. | **Yes, read-only** |
 | `crates/scanner` (`oe-scanner`) | Walk via `SourceTree`, metadata → `FileRecord`, incremental diff. | Only via `source` |
-| `crates/store` (`oe-store`) | SQLite (`rusqlite`, bundled, FTS5), migrations, queries (incl. content state, hashes). Writes to app-data dir only. | No |
+| `crates/store` (`oe-store`) | SQLite (`rusqlite`, bundled, FTS5), migrations, queries (incl. content state, hashes, related files, tags). Writes to app-data dir only. | No |
 | `crates/extract` (`oe-extract`) | Pure bytes → text (txt/md/html, PDF, DOCX/PPTX/ODF, spreadsheets). No I/O. | No |
 | `crates/content` (`oe-content`) | Content job: tantivy index in `<data-dir>/content-index/` + blake3 hashing (exact dupes). Reads only via `open_read`. | Only via `source` |
 | `crates/web` (`oe-web`) | `axum` + `askama` templates + embedded CSS. Plain HTML forms, no SPA/JSON API/npm. | Only via `source`/`scanner` |
@@ -48,7 +48,7 @@ The ONLY place the app writes is its data dir: `~/Library/Application Support/on
 ## Phases
 1. ✅ Metadata scan, incremental rescan, categories, FTS name/path search, probable dupes (size + normalized name), UI pages: Search, Browse, Duplicates, Stats, Scan status, File detail.
 2. ✅ Content search (`tantivy`) for local PDF/DOCX/PPTX/ODF/XLSX(`calamine`)/TXT/MD/HTML (≤ 50 MB, ≤ 1 MB text); exact dupes via size → partial → full `blake3`. Runs automatically after each successful scan. Plan: `docs/PHASE2.md`.
-3. Related files (same stem across exts, version-suffix names, co-modified); user tags in OUR DB only.
+3. ✅ Related files (same normalized stem across exts; version/series families via `oe_core::related::version_base`, documents only; files modified within ±10 min, bulk windows collapsed) and user tags stored in OUR DB only (`tags`, `file_tags` keyed by relative path). Tags must never be written to files (no xattrs, no Finder tags).
 4. Local embeddings (`fastembed-rs`/`ort`), model files stored locally, no download at runtime without explicit user action.
 5. FSEvents watching (`notify`, wrapped inside `crates/source`) + periodic rescan fallback. Still read-only.
 

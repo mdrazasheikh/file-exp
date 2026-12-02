@@ -39,6 +39,20 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/content/cancel", post(routes::scan::content_cancel))
         .route("/file/{id}", get(routes::file::page))
         .route("/file/{id}/reveal", post(routes::file::reveal))
+        .route("/file/{id}/tags", post(routes::tags::add_to_file))
+        .route(
+            "/file/{id}/tags/{tag_id}/remove",
+            post(routes::tags::remove_from_file),
+        )
+        .route("/versions", get(routes::versions::page))
+        .route("/tags", get(routes::tags::page))
+        .route("/tags/bulk", post(routes::tags::bulk))
+        .route("/tags/{id}/rename", post(routes::tags::rename))
+        .route("/tags/{id}/delete", post(routes::tags::delete))
+        .route(
+            "/tags/{id}/forget-missing",
+            post(routes::tags::forget_missing),
+        )
         .route("/static/style.css", get(routes::assets::css))
         .route("/static/app.js", get(routes::assets::js))
         .route(

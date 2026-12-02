@@ -38,6 +38,8 @@ pub struct Params {
     pub dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// "content" = full-text search over file contents; otherwise names & paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
@@ -69,6 +71,7 @@ impl Params {
             modified_to: day(opt(&self.to), true),
             folder: opt(&self.folder).map(str::to_string),
             parent: None,
+            tag: opt(&self.tag).map(str::to_string),
             dataless: match opt(&self.avail) {
                 Some("cloud") => Some(true),
                 Some("local") => Some(false),
@@ -107,6 +110,9 @@ struct SearchPage {
     has_filters: bool,
     content_mode: bool,
     note: String,
+    all_tags: Vec<String>,
+    /// Current URL (for returning after bulk tagging).
+    back: String,
 }
 
 /// Max content hits considered (then filtered, sorted and paginated).
@@ -215,7 +221,13 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
     ]
     .iter()
     .any(|v| opt(v).is_some());
+    let paths: Vec<&str> = res.items.iter().map(|r| r.rec.path.as_str()).collect();
+    let tags_by_path = store.tags_for_paths(&paths)?;
+    let all_tags = store.tags()?.into_iter().map(|t| t.name).collect();
+    let back = format!("/?{}", view::qs(&p));
     let page = SearchPage {
+        all_tags,
+        back,
         nav: Nav::new(&state, &store, "search"),
         categories: Category::ALL.iter().map(|c| c.as_str()).collect(),
         headers,
@@ -225,6 +237,7 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
             .map(|r| {
                 let mut v = FileView::from(r);
                 v.snippet = snippets.get(&r.id).cloned().unwrap_or_default();
+                v.tags = view::chips(tags_by_path.get(&r.rec.path).map_or(&[][..], |v| v));
                 v
             })
             .collect(),

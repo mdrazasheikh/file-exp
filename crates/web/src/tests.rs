@@ -14,6 +14,8 @@ fn state() -> (Arc<AppState>, tempfile::TempDir) {
     let tree = Arc::new(MemTree::new());
     tree.file("Work/Q3 Report.docx", 100, 1_700_000_000);
     tree.file("Work/old/Q3 Report (1).docx", 100, 1_700_000_000);
+    tree.file("Work/Q3 Report v2.docx", 120, 1_700_000_100);
+    tree.file("Work/Q3 Report.pdf", 300, 1_700_000_200);
     tree.dataless_file("Videos/<script>alert(1)</script>.mov", 9_000, 1_700_000_000);
     tree.file_with(
         "Notes/minutes.txt",
@@ -75,6 +77,9 @@ async fn all_pages_render() {
         "/?mode=content&q=budget&sort=size&dir=desc&cat=documents",
         "/?mode=content",
         "/stats",
+        "/versions",
+        "/tags",
+        "/?tag=nothing",
         "/scan",
         "/file/1",
         "/static/style.css",
@@ -194,4 +199,117 @@ async fn content_run_requires_same_origin() {
         router(s.clone()).oneshot(req).await.unwrap().status(),
         StatusCode::FORBIDDEN
     );
+}
+
+async fn post_form(state: &Arc<AppState>, uri: &str, body: &str) -> (StatusCode, String) {
+    let req = Request::post(uri)
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, "http://127.0.0.1:8787")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let resp = router(state.clone()).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let loc = resp
+        .headers()
+        .get(header::LOCATION)
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    (status, loc)
+}
+
+fn id_of(state: &Arc<AppState>, path: &str) -> i64 {
+    let store = state.store.lock().unwrap();
+    store
+        .search(&oe_store::SearchQuery {
+            per_page: 100,
+            ..Default::default()
+        })
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|f| f.rec.path == path)
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn tagging_flows() {
+    let (s, _d) = state();
+    let a = id_of(&s, "Work/Q3 Report.docx");
+    let b = id_of(&s, "Notes/minutes.txt");
+
+    // Add on file page; XSS-y name is stored as text and escaped on output.
+    let (st, loc) = post_form(&s, &format!("/file/{a}/tags"), "name=%3Cb%3Ex%3C%2Fb%3E").await;
+    assert_eq!(
+        (st, loc.as_str()),
+        (StatusCode::SEE_OTHER, &*format!("/file/{a}"))
+    );
+    let (_, body) = get(&s, &format!("/file/{a}"), HOST).await;
+    assert!(
+        body.contains("&lt;b&gt;x&lt;/b&gt;") || body.contains("&#60;b&#62;x"),
+        "{body}"
+    );
+    assert!(!body.contains("<b>x</b>"));
+
+    // Invalid names are rejected.
+    let (st, _) = post_form(&s, &format!("/file/{a}/tags"), "name=++++").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Bulk tag from search results; back must stay local.
+    let body = format!("ids={a}&ids={b}&name=Tax+2024&back=%2F%3Fq%3Dreport");
+    let (st, loc) = post_form(&s, "/tags/bulk", &body).await;
+    assert_eq!((st, loc.as_str()), (StatusCode::SEE_OTHER, "/?q=report"));
+    let (_, loc) = post_form(
+        &s,
+        "/tags/bulk",
+        &format!("ids={a}&name=x&back=%2F%2Fevil.com"),
+    )
+    .await;
+    assert_eq!(loc, "/");
+    let (st, _) = post_form(&s, "/tags/bulk", "name=x").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Filter by tag (case-insensitive) and see chips in results.
+    let (_, body) = get(&s, "/?tag=tax+2024", HOST).await;
+    assert!(body.contains("2 results"), "{body}");
+    assert!(body.contains(r#"class="tag""#));
+
+    // Tags page; rename + delete.
+    let (st, body) = get(&s, "/tags", HOST).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(body.contains("Tax 2024"));
+    let tag_id = s.store.lock().unwrap().tags().unwrap()[1].id;
+    assert_eq!(
+        post_form(&s, &format!("/tags/{tag_id}/rename"), "name=Taxes")
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
+    assert!(get(&s, "/tags", HOST).await.1.contains("Taxes"));
+    assert_eq!(
+        post_form(&s, &format!("/tags/{tag_id}/delete"), "").await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert!(!get(&s, "/tags", HOST).await.1.contains("Taxes"));
+
+    // Remove from file.
+    let path = "Work/Q3 Report.docx";
+    let before = s.store.lock().unwrap().tags_for_path(path).unwrap();
+    assert_eq!(before.len(), 2, "{before:?}"); // "<b>x</b>" and "x"
+    post_form(&s, &format!("/file/{a}/tags/{}/remove", before[0].id), "").await;
+    let after = s.store.lock().unwrap().tags_for_path(path).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_ne!(after[0].id, before[0].id);
+}
+
+#[tokio::test]
+async fn related_sections_and_versions_page() {
+    let (s, _d) = state();
+    let a = id_of(&s, "Work/Q3 Report.docx");
+    let (_, body) = get(&s, &format!("/file/{a}"), HOST).await;
+    assert!(body.contains("Related files"));
+    assert!(body.contains("Modified within 10 minutes"), "{body}");
+    let (st, _) = get(&s, "/versions", HOST).await;
+    assert_eq!(st, StatusCode::OK);
 }

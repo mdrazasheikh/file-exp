@@ -6,6 +6,7 @@ pub mod human;
 pub mod ignore;
 pub mod normalize;
 pub mod record;
+pub mod related;
 
 pub use category::Category;
 pub use config::Config;

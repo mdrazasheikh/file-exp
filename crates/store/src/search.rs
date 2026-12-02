@@ -61,6 +61,8 @@ pub struct SearchQuery {
     pub folder: Option<String>,
     /// Exact parent folder (no subfolders); "" = root.
     pub parent: Option<String>,
+    /// Only files with this tag (case-insensitive).
+    pub tag: Option<String>,
     /// Some(true) = only cloud-only, Some(false) = only local.
     pub dataless: Option<bool>,
     pub sort: SortKey,
@@ -164,6 +166,14 @@ fn where_clause(q: &SearchQuery) -> (String, Vec<Value>) {
     if let Some(p) = &q.parent {
         conds.push("parent = ?".into());
         params.push(Value::Text(p.clone()));
+    }
+    if let Some(t) = &q.tag {
+        conds.push(
+            "path IN (SELECT ft.path FROM file_tags ft JOIN tags t ON t.id = ft.tag_id
+                      WHERE t.name = ?)"
+                .into(),
+        );
+        params.push(Value::Text(t.clone()));
     }
     if let Some(d) = q.dataless {
         conds.push("is_dataless = ?".into());

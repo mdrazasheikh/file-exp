@@ -76,12 +76,14 @@ The data dir and the root must not contain each other. If they do, startup fails
 
 | Page | What it does |
 |---|---|
-| **Search** (`/`) | **Names & paths:** substring search (FTS5 trigram, Unicode-normalized). **File contents:** full-text search over local files (tantivy; all words must match, accents ignored), ranked by relevance, with highlighted snippets. Filters: category, extension, size range, modified-date range, folder, cloud-only or local. Sortable columns and pagination. |
+| **Search** (`/`) | **Names & paths:** substring search (FTS5 trigram, Unicode-normalized). **File contents:** full-text search over local files (tantivy; all words must match, accents ignored), ranked by relevance, with highlighted snippets. Filters: category, extension, size range, modified-date range, folder, cloud-only or local. Tag filter, tag chips on results, and tagging of ticked results in bulk. Sortable columns and pagination. |
 | **Browse** | Folder navigation with recursive file counts, sizes and % cloud-only. |
 | **Duplicates** | **Exact:** verified identical content (blake3), local files only. **Probable:** same size **and** same normalized name; normalization ignores case, Unicode form, and suffixes like `(1)`, `- Copy` and `copy 2`. Informational only. |
+| **Versions** | Documents in the same folder whose names differ only by version markers (`v2`, `final`, `draft`, `rev 3`, `(2)`) or dates. Both edited versions and dated series (monthly statements, invoices) show up here. |
+| **Tags** | Your tags with file counts. Rename (renaming onto an existing tag merges the two), delete, and review tagged paths that are no longer in the index. |
 | **Stats** | Totals, size by category, % cloud-only, searchable files, exact-duplicate totals, largest files and folders, last scan. |
 | **Scan** | Live progress, the **Rescan** button, scan history and per-scan errors. Content job: progress, **Index content now** / **Cancel**, run history, and files whose text couldn't be extracted. |
-| **File** | Full metadata, full path with a copy button, content-index status, blake3 hash, exact and probable duplicates, and **Reveal in Finder** (`open -R`, which only selects the file in Finder). |
+| **File** | Full metadata, full path with a copy button, tags (add and remove), content-index status, blake3 hash, **related files** (same name in other formats, other versions, files modified within 10 minutes), exact and probable duplicates, and **Reveal in Finder** (`open -R`, which only selects the file in Finder). |
 
 ## How scanning works
 
@@ -98,6 +100,13 @@ The data dir and the root must not contain each other. If they do, startup fails
 - **Incremental:** a file is re-read only when its size or mtime changes. Files that are deleted are removed from the index. A file that becomes cloud-only keeps its indexed text.
 - **Exact duplicates:** only files that share their size with another local file are hashed. First a blake3 of the first and last 64 KiB, then a full blake3 only when those match.
 - **Failures:** corrupt or encrypted documents are recorded per file version and listed on the Scan page. PDF parsing runs with a panic guard and a 30 s timeout.
+
+## Related files and tags
+
+- **Same name, other formats:** files with the same normalized stem and a different extension (`Report.docx` ↔ `Report.pdf`). Same-folder matches come first. Very common stems (more than 50 matches, e.g. `index`, `readme`) only show matches in the same folder.
+- **Other versions:** the stem with version markers, dates and small trailing numbers removed (`Budget v2 FINAL` → `budget`). This only applies to documents, spreadsheets, presentations and PDFs, because photos and code would produce noise.
+- **Modified around the same time:** files whose mtime is within ±10 minutes. If more than 20 files fall in that window, the list is collapsed and labelled as a probable bulk copy, sync or restore.
+- **Tags** are stored only in this app's SQLite DB and keyed by relative path. They are never written to your files: no xattrs, no Finder tags. If a tagged file is moved or renamed, the tag stays on the old path and is listed on the Tags page, where you can forget it.
 
 ## Development
 
@@ -124,6 +133,6 @@ Read-only enforcement in tests: `crates/scanner/tests/readonly_snapshot.rs` snap
 
 1. ✅ Metadata index, search, browse, probable duplicates, stats
 2. ✅ Content search (tantivy) for locally available files; exact duplicates via blake3
-3. Related files; user tags (stored in our DB only)
+3. ✅ Related files (other formats, versions & series, co-modified); user tags stored in our DB only
 4. Local semantic similarity (local embedding model)
 5. FSEvents change watching (still read-only)

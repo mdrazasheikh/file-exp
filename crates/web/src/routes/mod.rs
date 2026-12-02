@@ -5,6 +5,8 @@ pub mod file;
 pub mod scan;
 pub mod search;
 pub mod stats;
+pub mod tags;
+pub mod versions;
 
 use crate::AppState;
 use crate::view;

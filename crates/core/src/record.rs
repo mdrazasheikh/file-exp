@@ -1,5 +1,6 @@
 use crate::Category;
-use crate::normalize::{normalize_name, split_name};
+use crate::normalize::{normalize_name, normalize_stem, split_name};
+use crate::related::version_base;
 
 /// Metadata for one indexed file. Paths are relative to the indexed root, '/'-separated.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +11,10 @@ pub struct FileRecord {
     pub stem: String,
     pub ext: String,
     pub name_norm: String,
+    /// Normalized stem: same value + different ext = same document in another format.
+    pub stem_norm: String,
+    /// Version-family key (documents only), see [`crate::related::version_base`].
+    pub base_stem: Option<String>,
     pub size: u64,
     pub created: Option<i64>,
     pub modified: Option<i64>,
@@ -36,13 +41,16 @@ impl FileRecord {
             None => ("", f.path),
         };
         let (stem, ext) = split_name(name);
+        let category = Category::from_ext(&ext);
         FileRecord {
             path: f.path.to_string(),
             parent: parent.to_string(),
             name: name.to_string(),
             stem: stem.to_string(),
-            category: Category::from_ext(&ext),
+            category,
             name_norm: normalize_name(name),
+            stem_norm: normalize_stem(stem),
+            base_stem: version_base(stem, category),
             ext,
             size: f.size,
             created: f.created,
@@ -72,6 +80,8 @@ mod tests {
         assert_eq!(r.stem, "Q3 Report (1)");
         assert_eq!(r.ext, "docx");
         assert_eq!(r.name_norm, "q3 report.docx");
+        assert_eq!(r.stem_norm, "q3 report");
+        assert_eq!(r.base_stem.as_deref(), Some("q3 report"));
         assert_eq!(r.category, Category::Documents);
     }
 

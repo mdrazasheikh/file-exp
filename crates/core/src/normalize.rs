@@ -21,6 +21,17 @@ pub fn nfc_lower(s: &str) -> String {
 /// (`" (1)"`, `" - Copy"`, `" - Copy (2)"`, `" copy"`, `" copy 2"`).
 pub fn normalize_name(name: &str) -> String {
     let (stem, ext) = split_name(name);
+    let stem = normalize_stem(stem);
+    if ext.is_empty() {
+        stem
+    } else {
+        format!("{stem}.{ext}")
+    }
+}
+
+/// Normalized stem (no extension): NFC, lowercase, whitespace collapsed, copy suffixes
+/// stripped. Files sharing it are "the same name in another format".
+pub fn normalize_stem(stem: &str) -> String {
     let mut stem = collapse_ws(&nfc_lower(stem));
     loop {
         let stripped = strip_copy_suffix(&stem);
@@ -29,11 +40,7 @@ pub fn normalize_name(name: &str) -> String {
         }
         stem = stripped.trim_end().to_string();
     }
-    if ext.is_empty() {
-        stem
-    } else {
-        format!("{stem}.{ext}")
-    }
+    stem
 }
 
 fn collapse_ws(s: &str) -> String {

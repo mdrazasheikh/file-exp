@@ -86,3 +86,20 @@ mark { background: #fff2a8; color: inherit; padding: 0 1px; border-radius: 2px; 
 .tabs a { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
 .tabs a.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 code.hash { font-size: 11px; color: var(--muted); }
+
+.tag { display: inline-flex; align-items: center; gap: 2px; padding: 0 8px; border-radius: 10px;
+       font-size: 11px; background: #eef7ee; color: #1e6b2e; border: 1px solid #cfe6d2; }
+.tag a, a.tag { color: inherit; }
+a.tag.big { font-size: 14px; padding: 2px 10px; }
+@media (prefers-color-scheme: dark) { .tag { background: #183a22; color: #a7e0b4; border-color: #2c5a38; } }
+.tag button.x { border: 0; background: none; color: inherit; padding: 0 0 0 4px; cursor: pointer; font-size: 13px; }
+.tagbox { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; }
+.addtag input { width: 140px; padding: 3px 6px; }
+button.secondary { background: var(--card); color: var(--accent); }
+button.danger { background: var(--card); color: #d33; border-color: #d33; }
+.tagactions { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.tagactions input { width: 200px; }
+td.sel, th.sel { width: 24px; padding-right: 0; }
+.bulk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; padding: 10px 12px;
+        background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+ul.paths { margin: 6px 0; padding-left: 20px; }

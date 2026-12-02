@@ -5,17 +5,21 @@ mod dirs;
 mod files;
 mod hashes;
 mod migrations;
+mod related;
 mod scans;
 mod search;
 mod stats;
+mod tags;
 
 pub use content::{ContentRunRow, ContentStateRow, ContentStats, ContentStatus, ContentTask};
 pub use dirs::DirRow;
 pub use files::{FileRow, UpsertOutcome};
 pub use hashes::{ExactGroup, HashTask};
+pub use related::{CoModified, VersionFamily};
 pub use scans::{ScanCounts, ScanErrorRow, ScanKind, ScanRow, ScanStatus};
 pub use search::{DupeGroup, DupeSummary, Page, SearchQuery, SortKey};
 pub use stats::{CategoryStat, Stats};
+pub use tags::{TagRow, TaggedPath, valid_tag_name};
 
 use rusqlite::Connection;
 use std::path::Path;
@@ -51,6 +55,7 @@ impl Store {
         )?;
         let mut store = Store { conn };
         migrations::run(&mut store.conn)?;
+        store.backfill_derived()?;
         Ok(store)
     }
 }

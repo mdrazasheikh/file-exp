@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Tags{% endblock %}
+{% block content %}
+<h1>Tags</h1>
+<p class="muted">Tags are stored only in this app's database — never on your files. Add them from a file's page or by ticking files in search results.</p>
+{% for t in tags %}
+<section class="group tagrow">
+  <h3><a class="tag big" href="{{ t.search_href }}">{{ t.name }}</a> <span class="muted">· {{ t.count }} files{% if t.missing > 0 %} · {{ t.missing }} not currently in the index{% endif %}</span></h3>
+  <div class="tagactions">
+    <form method="post" action="/tags/{{ t.id }}/rename" class="inline">
+      <input name="name" value="{{ t.name }}" maxlength="50" required aria-label="New name">
+      <button type="submit" class="secondary">Rename</button>
+    </form>
+    <form method="post" action="/tags/{{ t.id }}/delete" class="inline">
+      <button type="submit" class="danger">Delete tag</button>
+    </form>
+  </div>
+  {% if !t.missing_paths.is_empty() %}
+  <details><summary>Tagged paths not in the index (moved, renamed or deleted?)</summary>
+    <ul class="paths">{% for p in t.missing_paths %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+    <form method="post" action="/tags/{{ t.id }}/forget-missing"><button type="submit" class="secondary">Forget these</button></form>
+  </details>
+  {% endif %}
+</section>
+{% else %}
+<p class="muted">No tags yet.</p>
+{% endfor %}
+{% endblock %}

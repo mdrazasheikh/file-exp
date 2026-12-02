@@ -7,6 +7,16 @@
   <button type="button" class="copy" data-target="fullpath">Copy path</button>
   <form method="post" action="/file/{{ id }}/reveal" class="inline"><button type="submit">Reveal in Finder</button></form>
 </div>
+<div class="tagbox">
+  {% for t in tags %}
+  <span class="tag"><a href="{{ t.href }}">{{ t.name }}</a><form method="post" action="/file/{{ id }}/tags/{{ t.id }}/remove" class="inline"><button type="submit" class="x" title="Remove tag {{ t.name }}" aria-label="Remove tag {{ t.name }}">×</button></form></span>
+  {% endfor %}
+  <form method="post" action="/file/{{ id }}/tags" class="inline addtag">
+    <input name="name" list="taglist" maxlength="50" required placeholder="add tag" aria-label="Add tag">
+    <datalist id="taglist">{% for t in all_tags %}<option value="{{ t }}">{% endfor %}</datalist>
+    <button type="submit" class="secondary">Add</button>
+  </form>
+</div>
 <table class="meta">
   <tr><th>Folder</th><td><a href="{{ f.folder_href }}">{{ f.folder }}</a></td></tr>
   <tr><th>Size</th><td>{{ f.size }} ({{ size_exact }})</td></tr>
@@ -20,6 +30,38 @@
   <tr><th>First indexed</th><td>{{ first_seen }}</td></tr>
 </table>
 <p><a href="{{ same_name_href }}">Search for similar names</a></p>
+<h2>Related files</h2>
+{% if other_formats.is_empty() && other_versions.is_empty() && co_modified.is_empty() %}<p class="muted">Nothing related found.</p>{% endif %}
+{% if !other_formats.is_empty() %}
+<h3>Same name, other formats</h3>
+<table class="files compact">
+  {% for d in other_formats %}
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="num">{{ d.size }}</td><td class="date">{{ d.modified }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if !other_versions.is_empty() %}
+<h3>Other versions</h3>
+<table class="files compact">
+  {% for d in other_versions %}
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="num">{{ d.size }}</td><td class="date">{{ d.modified }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if !co_modified.is_empty() %}
+{% if self.co_is_bulk() %}
+<details>
+<summary><strong>Modified within {{ co_window }}</strong> <span class="muted">— {{ co_modified_total }} files changed in this window, probably a bulk copy, sync or restore rather than related work. Show the closest {{ co_modified.len() }}.</span></summary>
+{% else %}
+<h3>Modified within {{ co_window }}</h3>
+{% endif %}
+<table class="files compact">
+  {% for d in co_modified %}
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="date">{{ d.modified }}</td></tr>
+  {% endfor %}
+</table>
+{% if self.co_is_bulk() %}</details>{% endif %}
+{% endif %}
 {% if !exact_dupes.is_empty() %}
 <h2>Exact duplicates (identical content)</h2>
 <table class="files compact">

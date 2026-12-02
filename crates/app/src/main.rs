@@ -214,5 +214,10 @@ fn print_stats(store: &Store) -> Result<()> {
         human::count(d.groups),
         human::size(d.redundant_bytes)
     );
+    println!(
+        "version families: {} · tags: {}",
+        human::count(store.version_family_count()?),
+        human::count(store.tags()?.len() as u64)
+    );
     Ok(())
 }

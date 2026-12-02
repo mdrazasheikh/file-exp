@@ -26,7 +26,25 @@ struct FilePage {
     exact_dupes: Vec<FileView>,
     content: String,
     hash: String,
+    tags: Vec<FileTag>,
+    all_tags: Vec<String>,
+    other_formats: Vec<FileView>,
+    other_versions: Vec<FileView>,
+    co_modified: Vec<FileView>,
+    co_modified_total: u64,
+    co_window: &'static str,
 }
+
+pub struct FileTag {
+    pub id: i64,
+    pub name: String,
+    pub href: String,
+}
+
+/// "Modified around the same time" window, and the count above which the window is
+/// treated as a bulk change (sync, import, unzip) rather than related work.
+const CO_WINDOW_SECS: i64 = 600;
+const BULK_THRESHOLD: u64 = 20;
 
 pub async fn page(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> WebResult {
     let store = lock(&state)?;
@@ -54,7 +72,27 @@ pub async fn page(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> We
         .full_hash(id)?
         .map(|h| h.iter().map(|b| format!("{b:02x}")).collect())
         .unwrap_or_default();
+    let tags = store
+        .tags_for_path(&row.rec.path)?
+        .into_iter()
+        .map(|t| FileTag {
+            id: t.id,
+            href: view::tag_href(&t.name),
+            name: t.name,
+        })
+        .collect();
+    let all_tags = store.tags()?.into_iter().map(|t| t.name).collect();
+    let other_formats = view::files(&store.other_formats(&row)?);
+    let other_versions = view::files(&store.other_versions(&row)?);
+    let co = store.co_modified(&row, CO_WINDOW_SECS)?;
     let page = FilePage {
+        tags,
+        all_tags,
+        other_formats,
+        other_versions,
+        co_modified: view::files(&co.files),
+        co_modified_total: co.total,
+        co_window: "10 minutes",
         nav: Nav::new(&state, &store, ""),
         id,
         f: FileView::from(&row),
@@ -91,6 +129,12 @@ pub async fn reveal(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> 
         .status()
         .map_err(|e| WebError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Redirect::to(&format!("/file/{id}")).into_response())
+}
+
+impl FilePage {
+    fn co_is_bulk(&self) -> bool {
+        self.co_modified_total > BULK_THRESHOLD
+    }
 }
 
 fn oe_extract_supported(ext: &str) -> bool {

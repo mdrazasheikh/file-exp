@@ -23,6 +23,12 @@
       <label>Size (MB) <span class="pair"><input name="min_mb" value="{{ p.min_mb.as_deref().unwrap_or("") }}" placeholder="min" size="6">–<input name="max_mb" value="{{ p.max_mb.as_deref().unwrap_or("") }}" placeholder="max" size="6"></span></label>
       <label>Modified <span class="pair"><input type="date" name="from" value="{{ p.from.as_deref().unwrap_or("") }}">–<input type="date" name="to" value="{{ p.to.as_deref().unwrap_or("") }}"></span></label>
       <label>Folder <input name="folder" value="{{ p.folder.as_deref().unwrap_or("") }}" placeholder="Documents/Work"></label>
+      <label>Tag
+        <select name="tag">
+          <option value="">Any</option>
+          {% for t in all_tags %}<option value="{{ t }}" {% if p.tag.as_deref() == Some(t.as_str()) %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+      </label>
       <label>Availability
         <select name="avail">
           <option value="">Any</option>
@@ -40,20 +46,30 @@
 <p class="muted">{{ total }} results{% if content_mode %} · ranked by relevance unless a column is sorted{% endif %}{% if !note.is_empty() %} · {{ note }}{% endif %}</p>
 {% include "_pager.html" %}
 <table class="files">
-  <thead><tr>{% for h in headers %}<th><a href="{{ h.href }}">{{ h.label }}{{ h.arrow }}</a></th>{% endfor %}</tr></thead>
+  <thead><tr><th class="sel" title="Select for tagging"></th>{% for h in headers %}<th><a href="{{ h.href }}">{{ h.label }}{{ h.arrow }}</a></th>{% endfor %}</tr></thead>
   <tbody>
   {% for f in files %}
     <tr>
-      <td class="name"><a href="{{ f.href }}" title="{{ f.path }}">{{ f.name }}</a>{% if f.cloud %} <span class="badge" title="Cloud-only (not downloaded)">cloud</span>{% endif %}{% if !f.snippet.is_empty() %}<div class="snippet">{{ f.snippet|safe }}</div>{% endif %}</td>
+      <td class="sel"><input type="checkbox" name="ids" value="{{ f.id }}" form="bulk" aria-label="Select {{ f.name }}"></td>
+      <td class="name"><a href="{{ f.href }}" title="{{ f.path }}">{{ f.name }}</a>{% for t in f.tags %} <a class="tag" href="{{ t.href }}">{{ t.name }}</a>{% endfor %}{% if f.cloud %} <span class="badge" title="Cloud-only (not downloaded)">cloud</span>{% endif %}{% if !f.snippet.is_empty() %}<div class="snippet">{{ f.snippet|safe }}</div>{% endif %}</td>
       <td class="folder"><a href="{{ f.folder_href }}">{{ f.folder }}</a></td>
       <td class="num">{{ f.size }}</td>
       <td class="date">{{ f.modified }}</td>
       <td>{{ f.category }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="5" class="muted">No files match.</td></tr>
+    <tr><td colspan="6" class="muted">No files match.</td></tr>
   {% endfor %}
   </tbody>
 </table>
+{% if !files.is_empty() %}
+<form id="bulk" method="post" action="/tags/bulk" class="bulk">
+  <input type="hidden" name="back" value="{{ back }}">
+  <label>Tag selected files: <input name="name" list="taglist" maxlength="50" required placeholder="tag name"></label>
+  <datalist id="taglist">{% for t in all_tags %}<option value="{{ t }}">{% endfor %}</datalist>
+  <button type="submit">Add tag</button>
+  <span class="muted">Stored in this app only — your files are never changed.</span>
+</form>
+{% endif %}
 {% include "_pager.html" %}
 {% endblock %}
