@@ -1,0 +1,129 @@
+# OneDrive Explorer
+
+A local, **read-only** explorer for your OneDrive folder on macOS. It indexes file metadata into a local SQLite database, indexes the text of files that are already on your Mac, and serves a simple web UI on `127.0.0.1`. You get fast name and content search, filters, categories, exact and probable duplicate detection, and folder-size stats, without OneDrive's own UI.
+
+- **No network.** It never calls the OneDrive or Microsoft Graph APIs, or any other service. HTTP-client crates are banned by `cargo deny`.
+- **Never writes to your OneDrive folder.** This is enforced by the type system, by clippy lints, by a macOS sandbox profile and by a snapshot test. See [`CLAUDE.md`](CLAUDE.md).
+- **Doesn't download cloud-only files.** Only files already on your Mac are read for content. Cloud-only ("dataless") files are skipped, and the app also sets a macOS kernel policy (`IOPOL_MATERIALIZE_DATALESS_FILES_OFF`) at startup, so any accidental access to a cloud-only file fails instead of downloading it. The app refuses to start if that policy can't be set.
+- **One accepted side effect:** reading a file's content makes macOS update its *last-access time* (atime), because the volume isn't mounted with `noatime`. Nothing else changes: not content, mtime, ctime, permissions or xattrs. Each file version is read once, because indexing is incremental.
+
+It writes only to `~/Library/Application Support/onedrive-explorer/` (`index.sqlite`, `content-index/`, optional `config.toml`).
+
+## Requirements
+
+- macOS, with OneDrive syncing to `~/Library/CloudStorage/OneDrive-Personal` (or pass `--root`)
+- Rust (stable, edition 2024)
+- For development: `cargo install --locked cargo-deny`
+
+## Quick start
+
+```sh
+cargo build --release
+
+# 1. Index: metadata scan (full on first run, then incremental), then content
+#    indexing + hashing of local files. Add --no-content to skip the second part.
+./target/release/onedrive-explorer scan
+
+# Content indexing + hashing only (no metadata rescan)
+./target/release/onedrive-explorer index
+
+# 2. Serve the UI
+./target/release/onedrive-explorer serve          # --port 8787 by default
+open http://127.0.0.1:8787/
+
+# Summary in the terminal
+./target/release/onedrive-explorer stats
+```
+
+You can also rescan from the **Scan** page in the UI. A rescan from the UI also runs content indexing and hashing when it finishes.
+
+### Running under the sandbox (recommended)
+
+`scripts/run-sandboxed.sh` runs the binary under `sandbox-exec` with [`sandbox/onedrive-explorer.sb`](sandbox/onedrive-explorer.sb). The profile:
+
+- denies **all file writes** except the app-data dir (and `/dev/null`),
+- explicitly denies writes under the OneDrive root,
+- denies **all outbound network**. The loopback listener still accepts your browser.
+
+```sh
+scripts/run-sandboxed.sh scan
+scripts/run-sandboxed.sh index
+scripts/run-sandboxed.sh serve
+scripts/run-sandboxed.sh stats
+```
+
+The script builds the release binary if it's missing. It resolves real paths, refuses a data dir inside the root, and points `TMPDIR`/`SQLITE_TMPDIR` into the data dir. You can override the defaults with `OE_ROOT`, `OE_DATA_DIR` and `OE_BIN`.
+
+`sandbox-exec` is deprecated by Apple but still works. It adds a second, OS-level guarantee on top of the read-only design of the code.
+
+## Configuration
+
+Precedence: CLI flags, then `<data-dir>/config.toml`, then defaults.
+
+```sh
+onedrive-explorer --root ~/Library/CloudStorage/OneDrive-Personal --data-dir /path/to/appdata serve --port 9000
+```
+
+```toml
+# ~/Library/Application Support/onedrive-explorer/config.toml
+root = "/Users/me/Library/CloudStorage/OneDrive-Personal"
+port = 8787
+```
+
+The data dir and the root must not contain each other. If they do, startup fails. Logging goes to stderr; set the level with `RUST_LOG` (e.g. `RUST_LOG=debug`).
+
+## UI
+
+| Page | What it does |
+|---|---|
+| **Search** (`/`) | **Names & paths:** substring search (FTS5 trigram, Unicode-normalized). **File contents:** full-text search over local files (tantivy; all words must match, accents ignored), ranked by relevance, with highlighted snippets. Filters: category, extension, size range, modified-date range, folder, cloud-only or local. Sortable columns and pagination. |
+| **Browse** | Folder navigation with recursive file counts, sizes and % cloud-only. |
+| **Duplicates** | **Exact:** verified identical content (blake3), local files only. **Probable:** same size **and** same normalized name; normalization ignores case, Unicode form, and suffixes like `(1)`, `- Copy` and `copy 2`. Informational only. |
+| **Stats** | Totals, size by category, % cloud-only, searchable files, exact-duplicate totals, largest files and folders, last scan. |
+| **Scan** | Live progress, the **Rescan** button, scan history and per-scan errors. Content job: progress, **Index content now** / **Cancel**, run history, and files whose text couldn't be extracted. |
+| **File** | Full metadata, full path with a copy button, content-index status, blake3 hash, exact and probable duplicates, and **Reveal in Finder** (`open -R`, which only selects the file in Finder). |
+
+## How scanning works
+
+- Walks the tree through `ReadOnlyRoot` (`crates/source`), the only code that touches it. It uses `lstat` only, never follows symlinks, and never opens files.
+- Cloud-only files are detected with `st_flags & SF_DATALESS`.
+- Junk is skipped: `.DS_Store`, `Icon\r`, `~$*`, `.~lock*`, `._*`, `.Trash`, `.Trashes` and similar.
+- Rescans are incremental. A row is rewritten only when its size, mtime or flags changed, so downloading a file updates its cloud-only status. Files that are gone get removed.
+- **Safety:** if the root can't be listed, or is empty while the index isn't (for example, OneDrive isn't mounted), the scan is marked failed and **nothing is removed**. If a subfolder can't be listed, its indexed files are kept.
+
+## How content indexing works
+
+- **Which files:** files already on your Mac with a supported type (txt/md/csv/json/…, HTML, PDF, DOCX/PPTX, ODT/ODP, XLSX/XLS/ODS), up to 50 MB each. At most 1 MB of extracted text is kept per file.
+- **How it reads:** through `ReadOnlyRoot::open_read`, which opens read-only with `O_NOFOLLOW`, refuses cloud-only and non-regular files, and re-checks the open file's inode and flags.
+- **Incremental:** a file is re-read only when its size or mtime changes. Files that are deleted are removed from the index. A file that becomes cloud-only keeps its indexed text.
+- **Exact duplicates:** only files that share their size with another local file are hashed. First a blake3 of the first and last 64 KiB, then a full blake3 only when those match.
+- **Failures:** corrupt or encrypted documents are recorded per file version and listed on the Scan page. PDF parsing runs with a panic guard and a 30 s timeout.
+
+## Development
+
+```sh
+scripts/check.sh   # fmt --check, build, clippy -D warnings, tests, cargo deny
+```
+
+Workspace layout (see [`CLAUDE.md`](CLAUDE.md) and [`docs/PLAN.md`](docs/PLAN.md)):
+
+```
+crates/core     domain types, categories, ignore rules, name normalization (no I/O)
+crates/source   SourceTree trait + ReadOnlyRoot (the only filesystem gateway) + MemTree fixture
+crates/scanner  walker + incremental sync + read-only snapshot test
+crates/store    SQLite schema/migrations, FTS5 search, duplicates, stats, content state, hashes
+crates/extract  bytes → text for supported document types (no I/O)
+crates/content  content job: tantivy indexer + blake3 hasher (reads only via open_read)
+crates/web      axum + askama UI, embedded CSS/JS, local-only guards
+crates/app      `onedrive-explorer` binary (scan / serve / stats)
+```
+
+Read-only enforcement in tests: `crates/scanner/tests/readonly_snapshot.rs` snapshots a fixture tree before and after a full scan, a rescan and two content-indexing and hashing runs. The snapshot covers paths, sizes, mtime, ctime, modes, flags, inodes, xattrs and contents; atime is the documented exception. The test asserts nothing changed. A companion test shows that the snapshot does detect xattr and chmod changes. Other tests check that cloud-only files are never opened.
+
+## Roadmap
+
+1. ✅ Metadata index, search, browse, probable duplicates, stats
+2. ✅ Content search (tantivy) for locally available files; exact duplicates via blake3
+3. Related files; user tags (stored in our DB only)
+4. Local semantic similarity (local embedding model)
+5. FSEvents change watching (still read-only)

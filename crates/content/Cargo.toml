@@ -1,0 +1,23 @@
+[package]
+name = "oe-content"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oe-core.workspace = true
+oe-source.workspace = true
+oe-store.workspace = true
+blake3.workspace = true
+oe-extract.workspace = true
+tantivy.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+oe-scanner.workspace = true
+tempfile.workspace = true
+oe-source = { workspace = true, features = ["fixture"] }
+
+[lints]
+workspace = true

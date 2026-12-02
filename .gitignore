@@ -1,0 +1,30 @@
+# Rust build output
+/target
+**/*.rs.bk
+*.pdb
+
+# Local app data accidentally created in the repo (real data lives in
+# ~/Library/Application Support/onedrive-explorer/)
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+content-index/
+
+# Logs and temp files
+*.log
+*.tmp
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+
+# macOS
+.DS_Store
+._*
+
+# Tooling
+.playwright-mcp/

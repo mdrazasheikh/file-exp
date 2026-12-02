@@ -1,0 +1,6 @@
+{% if !pager.is_empty() %}
+<nav class="pager">
+{% for l in pager %}{% if l.current %}<span class="cur">{{ l.label }}</span>{% else %}{% if let Some(h) = l.href %}<a href="{{ h }}">{{ l.label }}</a>{% else %}<span class="dis">{{ l.label }}</span>{% endif %}{% endif %}
+{% endfor %}
+</nav>
+{% endif %}

@@ -1,0 +1,20 @@
+;; macOS sandbox profile for onedrive-explorer (CLAUDE.md rules 1-3).
+;; Use via scripts/run-sandboxed.sh, which passes:
+;;   ROOT      real path of the indexed folder (read-only)
+;;   DATA_DIR  real path of the app-data dir (the ONLY writable location)
+;; In SBPL the last matching rule wins, so the explicit ROOT deny comes last.
+(version 1)
+(allow default)
+
+;; Rule 1: no outbound network of any kind. Inbound on the loopback listener is allowed.
+(deny network-outbound)
+
+;; Rule 2: no writes anywhere ...
+(deny file-write*)
+;; ... except our own data dir (SQLite DB, WAL, temp files via TMPDIR) and /dev/null.
+(allow file-write*
+  (subpath (param "DATA_DIR"))
+  (literal "/dev/null")
+  (literal "/dev/dtracehelper"))
+;; Belt and braces: the indexed root is never writable, even if DATA_DIR were misconfigured.
+(deny file-write* (subpath (param "ROOT")))

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Scan{% endblock %}
+{% block head %}{% if running || content_running %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}
+{% block content %}
+<h1>Scan</h1>
+<p>Root: <code>{{ root }}</code> (read-only)</p>
+{% if running %}
+<p class="live">Scanning… {{ live }}</p>
+{% endif %}
+<form method="post" action="/scan/rescan">
+  <button type="submit" {% if running %}disabled{% endif %}>Rescan</button>
+  <span class="muted">Incremental: picks up new, changed and removed files, then indexes content. Never modifies your files.</span>
+</form>
+
+<h2>History</h2>
+<table class="files">
+  <thead><tr><th>#</th><th>Started</th><th>Kind</th><th>Status</th><th>Duration</th><th class="num">Seen</th><th class="num">Added</th><th class="num">Updated</th><th class="num">Removed</th><th class="num">Errors</th></tr></thead>
+  <tbody>
+  {% for s in scans %}
+  <tr>
+    <td>{{ s.id }}</td><td class="date">{{ s.started }}</td><td>{{ s.kind }}</td>
+    <td class="st-{{ s.status }}">{{ s.status }}{% if !s.message.is_empty() %} <span class="muted">— {{ s.message }}</span>{% endif %}</td>
+    <td>{{ s.duration }}</td><td class="num">{{ s.seen }}</td><td class="num">{{ s.added }}</td>
+    <td class="num">{{ s.updated }}</td><td class="num">{{ s.removed }}</td><td class="num">{{ s.errors }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="10" class="muted">No scans yet. Click Rescan or run <code>onedrive-explorer scan</code>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Content index &amp; exact duplicates</h2>
+<p class="muted">Text of locally available files (≤ 50 MB) is indexed for content search, and same-size files are hashed (blake3) to verify exact duplicates. Cloud-only files are never read or downloaded. Reading a file updates only its last-access time.</p>
+<p>{{ content_stats }}</p>
+{% if content_running %}
+<p class="live">{{ content_live }}</p>
+<form method="post" action="/content/cancel"><button type="submit">Cancel</button></form>
+{% else %}
+<form method="post" action="/content/run"><button type="submit" {% if running %}disabled{% endif %}>Index content now</button></form>
+{% endif %}
+{% if !runs.is_empty() %}
+<table class="files">
+  <thead><tr><th>#</th><th>Started</th><th>Status</th><th>Duration</th><th class="num">Indexed</th><th class="num">Failed</th><th class="num">Removed</th><th class="num">Hashed</th></tr></thead>
+  <tbody>
+  {% for r in runs %}
+  <tr>
+    <td>{{ r.id }}</td><td class="date">{{ r.started }}</td>
+    <td class="st-{{ r.status }}">{{ r.status }}{% if !r.message.is_empty() %} <span class="muted">— {{ r.message }}</span>{% endif %}</td>
+    <td>{{ r.duration }}</td><td class="num">{{ r.indexed }}</td><td class="num">{{ r.failed }}</td>
+    <td class="num">{{ r.removed }}</td><td class="num">{{ r.hashed }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if !content_failures.is_empty() %}
+<details><summary>Files whose text could not be extracted ({{ content_failures.len() }} most recent)</summary>
+<table class="files compact">
+  {% for e in content_failures %}<tr><td><code>{{ e.path }}</code></td><td>{{ e.error }}</td></tr>{% endfor %}
+</table>
+</details>
+{% endif %}
+
+{% if !errors.is_empty() %}
+<h2>Errors in scan #{{ errors_scan }}</h2>
+<table class="files compact">
+  {% for e in errors %}<tr><td><code>{{ e.path }}</code></td><td>{{ e.error }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

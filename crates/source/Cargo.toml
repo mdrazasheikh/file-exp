@@ -1,0 +1,19 @@
+[package]
+name = "oe-source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# In-memory SourceTree for tests (e.g. to simulate dataless files).
+fixture = []
+
+[dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

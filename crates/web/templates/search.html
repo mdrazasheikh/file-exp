@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<form class="search" method="get" action="/">
+  <div class="row">
+    <input type="search" name="q" value="{{ p.q.as_deref().unwrap_or("") }}" placeholder="Search names and paths…" autofocus>
+    <button type="submit">Search</button>
+  </div>
+  <div class="modes">
+    <label><input type="radio" name="mode" value="" {% if !content_mode %}checked{% endif %}> Names &amp; paths</label>
+    <label><input type="radio" name="mode" value="content" {% if content_mode %}checked{% endif %}> File contents <span class="muted">(local files only)</span></label>
+  </div>
+  <details class="filters" {% if has_filters %}open{% endif %}>
+    <summary>Filters</summary>
+    <div class="grid">
+      <label>Category
+        <select name="cat">
+          <option value="">All</option>
+          {% for c in categories %}<option value="{{ c }}" {% if p.cat.as_deref() == Some(c) %}selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Extension <input name="ext" value="{{ p.ext.as_deref().unwrap_or("") }}" placeholder="pdf" size="6"></label>
+      <label>Size (MB) <span class="pair"><input name="min_mb" value="{{ p.min_mb.as_deref().unwrap_or("") }}" placeholder="min" size="6">–<input name="max_mb" value="{{ p.max_mb.as_deref().unwrap_or("") }}" placeholder="max" size="6"></span></label>
+      <label>Modified <span class="pair"><input type="date" name="from" value="{{ p.from.as_deref().unwrap_or("") }}">–<input type="date" name="to" value="{{ p.to.as_deref().unwrap_or("") }}"></span></label>
+      <label>Folder <input name="folder" value="{{ p.folder.as_deref().unwrap_or("") }}" placeholder="Documents/Work"></label>
+      <label>Availability
+        <select name="avail">
+          <option value="">Any</option>
+          <option value="cloud" {% if p.avail.as_deref() == Some("cloud") %}selected{% endif %}>Cloud-only</option>
+          <option value="local" {% if p.avail.as_deref() == Some("local") %}selected{% endif %}>Local</option>
+        </select>
+      </label>
+    </div>
+    {% if let Some(s) = p.sort %}<input type="hidden" name="sort" value="{{ s }}">{% endif %}
+    {% if let Some(d) = p.dir %}<input type="hidden" name="dir" value="{{ d }}">{% endif %}
+    <p><button type="submit">Apply</button> <a href="/">Reset</a></p>
+  </details>
+</form>
+
+<p class="muted">{{ total }} results{% if content_mode %} · ranked by relevance unless a column is sorted{% endif %}{% if !note.is_empty() %} · {{ note }}{% endif %}</p>
+{% include "_pager.html" %}
+<table class="files">
+  <thead><tr>{% for h in headers %}<th><a href="{{ h.href }}">{{ h.label }}{{ h.arrow }}</a></th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for f in files %}
+    <tr>
+      <td class="name"><a href="{{ f.href }}" title="{{ f.path }}">{{ f.name }}</a>{% if f.cloud %} <span class="badge" title="Cloud-only (not downloaded)">cloud</span>{% endif %}{% if !f.snippet.is_empty() %}<div class="snippet">{{ f.snippet|safe }}</div>{% endif %}</td>
+      <td class="folder"><a href="{{ f.folder_href }}">{{ f.folder }}</a></td>
+      <td class="num">{{ f.size }}</td>
+      <td class="date">{{ f.modified }}</td>
+      <td>{{ f.category }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">No files match.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% include "_pager.html" %}
+{% endblock %}

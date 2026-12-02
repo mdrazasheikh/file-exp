@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Stats{% endblock %}
+{% block content %}
+<h1>Stats</h1>
+<div class="cards">
+  <div class="card"><div class="big">{{ files }}</div>files</div>
+  <div class="card"><div class="big">{{ size }}</div>total size</div>
+  <div class="card"><div class="big">{{ cloud_pct }}%</div>cloud-only ({{ cloud_files }} files, {{ cloud_size }})</div>
+  <div class="card"><div class="big small">{{ last_scan }}</div>last scan</div>
+  <div class="card"><div class="big">{{ content_indexed }}</div>local files with searchable text</div>
+  <div class="card"><div class="big"><a href="/dupes?kind=exact">{{ exact_groups }}</a></div>exact duplicate groups ({{ exact_redundant }} extra)</div>
+</div>
+
+<h2>By category</h2>
+<table class="files">
+  <thead><tr><th>Category</th><th class="num">Files</th><th class="num">Size</th><th>Share of size</th><th class="num">Cloud-only</th></tr></thead>
+  <tbody>
+  {% for c in cats %}
+  <tr>
+    <td><a href="{{ c.href }}">{{ c.name }}</a></td>
+    <td class="num">{{ c.count }}</td><td class="num">{{ c.size }}</td>
+    <td><meter min="0" max="100" value="{{ c.pct }}"></meter> {{ c.pct }}%</td>
+    <td class="num">{{ c.cloud_pct }}%</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="two">
+<section>
+<h2>Largest files</h2>
+<table class="files compact">
+  {% for f in largest_files %}
+  <tr><td class="name"><a href="{{ f.href }}" title="{{ f.path }}">{{ f.name }}</a>{% if f.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="num">{{ f.size }}</td></tr>
+  {% endfor %}
+</table>
+</section>
+<section>
+<h2>Largest folders</h2>
+<table class="files compact">
+  {% for d in largest_dirs %}
+  <tr><td class="name"><a href="{{ d.href }}" title="{{ d.path }}">{{ d.path }}</a></td><td class="num">{{ d.files }}</td><td class="num">{{ d.size }}</td></tr>
+  {% endfor %}
+</table>
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Browse{% endblock %}
+{% block content %}
+<nav class="crumbs">{% for c in crumbs %}{% if !loop.first %} › {% endif %}{% if loop.last %}<strong>{{ c.name }}</strong>{% else %}<a href="{{ c.href }}">{{ c.name }}</a>{% endif %}{% endfor %}</nav>
+<p class="muted">{{ summary }} · <a href="{{ search_href }}">search in this folder</a></p>
+<table class="files">
+  <thead><tr><th>Name</th><th class="num">Files</th><th class="num">Size</th><th>Modified</th><th>Cloud-only</th></tr></thead>
+  <tbody>
+  {% for d in dirs %}
+    <tr class="dir">
+      <td class="name"><a href="{{ d.href }}">📁 {{ d.name }}</a></td>
+      <td class="num">{{ d.files }}</td><td class="num">{{ d.size }}</td><td></td><td>{{ d.cloud_pct }}</td>
+    </tr>
+  {% endfor %}
+  {% for f in files %}
+    <tr>
+      <td class="name"><a href="{{ f.href }}">{{ f.name }}</a></td>
+      <td></td><td class="num">{{ f.size }}</td><td class="date">{{ f.modified }}</td>
+      <td>{% if f.cloud %}<span class="badge">cloud</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  {% if dirs.is_empty() && files.is_empty() %}<tr><td colspan="5" class="muted">Empty.</td></tr>{% endif %}
+  </tbody>
+</table>
+{% include "_pager.html" %}
+{% endblock %}

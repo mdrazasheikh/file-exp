@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+oe-core = { path = "crates/core" }
+oe-source = { path = "crates/source" }
+oe-scanner = { path = "crates/scanner" }
+oe-store = { path = "crates/store" }
+oe-web = { path = "crates/web" }
+oe-content = { path = "crates/content" }
+oe-extract = { path = "crates/extract" }
+anyhow = "1"
+blake3 = "1"
+calamine = "0.39"
+pdf-extract = "0.12"
+quick-xml = "0.42"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+askama = "0.16"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "form", "matched-path"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "7"
+jiff = "1"
+libc = "0.2"
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+serde_urlencoded = "0.7"
+tantivy = "0.27"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
+xattr = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"

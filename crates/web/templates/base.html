@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · OneDrive Explorer</title>
+<link rel="stylesheet" href="/static/style.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">OneDrive Explorer</a>
+  <nav>
+    <a href="/" {% if nav.active == "search" %}class="on"{% endif %}>Search</a>
+    <a href="/browse" {% if nav.active == "browse" %}class="on"{% endif %}>Browse</a>
+    <a href="/dupes" {% if nav.active == "dupes" %}class="on"{% endif %}>Duplicates</a>
+    <a href="/stats" {% if nav.active == "stats" %}class="on"{% endif %}>Stats</a>
+    <a href="/scan" {% if nav.active == "scan" %}class="on"{% endif %}>Scan</a>
+  </nav>
+  <span class="status">{% if nav.running %}<a href="/scan">scanning…</a>{% else %}{{ nav.last_scan }}{% endif %} · read-only</span>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

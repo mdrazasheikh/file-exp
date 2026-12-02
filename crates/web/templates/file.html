@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ f.name }}{% endblock %}
+{% block content %}
+<h1>{{ f.name }}{% if f.cloud %} <span class="badge">cloud-only</span>{% endif %}</h1>
+<div class="pathbox">
+  <input id="fullpath" type="text" readonly value="{{ full_path }}">
+  <button type="button" class="copy" data-target="fullpath">Copy path</button>
+  <form method="post" action="/file/{{ id }}/reveal" class="inline"><button type="submit">Reveal in Finder</button></form>
+</div>
+<table class="meta">
+  <tr><th>Folder</th><td><a href="{{ f.folder_href }}">{{ f.folder }}</a></td></tr>
+  <tr><th>Size</th><td>{{ f.size }} ({{ size_exact }})</td></tr>
+  <tr><th>Modified</th><td>{{ f.modified }}</td></tr>
+  <tr><th>Created</th><td>{{ created }}</td></tr>
+  <tr><th>Category</th><td>{{ f.category }}{% if !ext.is_empty() %} (.{{ ext }}){% endif %}</td></tr>
+  <tr><th>Availability</th><td>{% if f.cloud %}Cloud-only placeholder (content not downloaded){% else %}Available locally{% endif %}</td></tr>
+  <tr><th>Content index</th><td>{{ content }}</td></tr>
+  {% if !hash.is_empty() %}<tr><th>blake3</th><td><code class="hash">{{ hash }}</code></td></tr>{% endif %}
+  <tr><th>File flags</th><td><code>{{ flags }}</code></td></tr>
+  <tr><th>First indexed</th><td>{{ first_seen }}</td></tr>
+</table>
+<p><a href="{{ same_name_href }}">Search for similar names</a></p>
+{% if !exact_dupes.is_empty() %}
+<h2>Exact duplicates (identical content)</h2>
+<table class="files compact">
+  {% for d in exact_dupes %}
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a></td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="date">{{ d.modified }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if !dupes.is_empty() %}
+<h2>Probable duplicates</h2>
+<table class="files compact">
+  {% for d in dupes %}
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="date">{{ d.modified }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

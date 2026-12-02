@@ -1,0 +1,32 @@
+# READ-ONLY ENFORCEMENT (see CLAUDE.md rule 2).
+# Mutating filesystem APIs are banned workspace-wide. The only allowed uses are for the
+# app-data dir, each marked `#[expect(clippy::disallowed_methods, reason = "app-data dir only")]`.
+disallowed-methods = [
+  { path = "std::fs::write", reason = "read-only app: no writes" },
+  { path = "std::fs::create_dir", reason = "read-only app" },
+  { path = "std::fs::create_dir_all", reason = "read-only app (app-data dir needs #[expect])" },
+  { path = "std::fs::remove_file", reason = "read-only app" },
+  { path = "std::fs::remove_dir", reason = "read-only app" },
+  { path = "std::fs::remove_dir_all", reason = "read-only app" },
+  { path = "std::fs::rename", reason = "read-only app" },
+  { path = "std::fs::copy", reason = "read-only app" },
+  { path = "std::fs::hard_link", reason = "read-only app" },
+  { path = "std::fs::soft_link", reason = "read-only app" },
+  { path = "std::fs::set_permissions", reason = "read-only app" },
+  { path = "std::fs::File::create", reason = "read-only app" },
+  { path = "std::fs::File::create_new", reason = "read-only app" },
+  { path = "std::fs::File::set_len", reason = "read-only app" },
+  { path = "std::fs::File::set_permissions", reason = "read-only app" },
+  { path = "std::fs::File::set_times", reason = "read-only app" },
+  { path = "std::fs::File::set_modified", reason = "read-only app" },
+  { path = "std::fs::OpenOptions::write", reason = "read-only app: open with .read(true) only" },
+  { path = "std::fs::OpenOptions::append", reason = "read-only app" },
+  { path = "std::fs::OpenOptions::create", reason = "read-only app" },
+  { path = "std::fs::OpenOptions::create_new", reason = "read-only app" },
+  { path = "std::fs::OpenOptions::truncate", reason = "read-only app" },
+  { path = "std::fs::set_times", reason = "read-only app" },
+  { path = "std::fs::set_times_nofollow", reason = "read-only app" },
+  { path = "std::os::unix::fs::symlink", reason = "read-only app" },
+  { path = "std::fs::canonicalize", reason = "follows symlinks; use symlink_metadata" },
+  { path = "std::fs::metadata", reason = "follows symlinks; use symlink_metadata via ReadOnlyRoot" },
+]

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Duplicates{% endblock %}
+{% block content %}
+<h1>Duplicates</h1>
+<nav class="tabs">
+  <a href="/dupes?kind=exact" {% if exact %}class="on"{% endif %}>Exact ({{ exact_groups }})</a>
+  <a href="/dupes?kind=probable" {% if !exact %}class="on"{% endif %}>Probable ({{ probable_groups }})</a>
+</nav>
+{% if exact %}
+<p class="muted">Verified identical content (same blake3 hash). Only locally available files can be verified — cloud-only files are never downloaded, so they appear only under Probable.
+{{ groups_total }} groups · {{ files_total }} files · {{ redundant }} in extra copies. Informational only — this app never deletes anything.</p>
+{% else %}
+<p class="muted">Same size <em>and</em> same normalized name (case, Unicode form and copy suffixes like “(1)” or “- Copy” ignored). Content not compared.
+{{ groups_total }} groups · {{ files_total }} files · {{ redundant }} in extra copies. Informational only — this app never deletes anything.</p>
+{% endif %}
+{% include "_pager.html" %}
+{% for g in groups %}
+<section class="group">
+  <h3>{{ g.name }} <span class="muted">· {{ g.size }} × {{ g.count }} · {{ g.waste }} extra</span>{% if !g.hash.is_empty() %} <code class="hash" title="blake3 (prefix)">{{ g.hash }}</code>{% endif %}</h3>
+  <table class="files compact">
+    {% for f in g.files %}
+    <tr>
+      <td class="name"><a href="{{ f.href }}">{{ f.name }}</a>{% if f.cloud %} <span class="badge">cloud</span>{% endif %}</td>
+      <td class="folder"><a href="{{ f.folder_href }}">{{ f.folder }}</a></td>
+      <td class="date">{{ f.modified }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% else %}
+<p class="muted">{% if exact %}No verified duplicates yet. They appear after content indexing has hashed your local files (Scan page).{% else %}No probable duplicates found.{% endif %}</p>
+{% endfor %}
+{% include "_pager.html" %}
+{% endblock %}
