@@ -21,7 +21,6 @@ fn finds_exact_duplicates_and_never_opens_dataless() {
     let mut store = Store::open_in_memory().unwrap();
     run_scan(&tree, &mut store, &Progress::default()).unwrap();
     let progress = ContentProgress::default();
-    assert!(progress.try_claim());
     let r = hasher::run(&tree, &mut store, &progress).unwrap();
     // partial: 3 big + 3 small; full: only the 3 big (small ones got full from partial).
     assert_eq!((r.partial, r.full, r.failed), (6, 3, 0));

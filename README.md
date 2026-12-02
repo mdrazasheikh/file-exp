@@ -12,7 +12,7 @@ It writes only to `~/Library/Application Support/onedrive-explorer/` (`index.sql
 ## Requirements
 
 - macOS, with OneDrive syncing to `~/Library/CloudStorage/OneDrive-Personal` (or pass `--root`)
-- Rust (stable, edition 2024)
+- Rust 1.100 or newer (stable, edition 2024)
 - For development: `cargo install --locked cargo-deny`
 
 ## Quick start
@@ -55,7 +55,7 @@ scripts/run-sandboxed.sh serve
 scripts/run-sandboxed.sh stats
 ```
 
-The script builds the release binary if it's missing. It resolves real paths, refuses a data dir inside the root, and points `TMPDIR`/`SQLITE_TMPDIR` into the data dir. You can override the defaults with `OE_ROOT`, `OE_DATA_DIR` and `OE_BIN`.
+The script rebuilds the release binary first (quick when nothing changed), unless `OE_BIN` names one to run as is. It resolves real paths, refuses a data dir inside the root, and points `TMPDIR`/`SQLITE_TMPDIR` into the data dir. You can override the defaults with `OE_ROOT`, `OE_DATA_DIR` and `OE_BIN`.
 
 `sandbox-exec` is deprecated by Apple but still works. It adds a second, OS-level guarantee on top of the read-only design of the code.
 
@@ -98,6 +98,8 @@ The data dir and the root must not contain each other. If they do, startup fails
 - Rescans are incremental. A row is rewritten only when its size, mtime or flags changed, so downloading a file updates its cloud-only status. Files that are gone get removed.
 - **Safety:** if the root can't be listed, or is empty while the index isn't (for example, OneDrive isn't mounted), the scan is marked failed and **nothing is removed**. If a subfolder can't be listed, its indexed files are kept.
 
+**Packages category:** installers, app packages and disk images (`.exe`, `.msi`, `.dmg`, `.pkg`, `.iso`, `.deb`, `.apk`, `.jar`, …; the full list is `PACKAGE_EXTS` in `crates/core/src/category.rs`) have their own category. Filter for it in Search, or see the total on Stats. They are indexed by name and metadata, including cloud-only ones; their contents aren't unpacked. Generic extensions such as `.bin` and `.img` stay in *other*. macOS `.app` and folder-style `.pkg` bundles are folders, so their files are listed individually.
+
 ## How content indexing works
 
 - **Which files:** files already on your Mac with a supported type (txt/md/csv/json/…, HTML, PDF, DOCX/PPTX, ODT/ODP, XLSX/XLS/ODS), up to 50 MB each. At most 1 MB of extracted text is kept per file.
@@ -123,13 +125,63 @@ While `serve` is running:
 
 Meaning search and "Similar files" use a local embedding model, `intfloat/multilingual-e5-small`: 384-dim, German + English, about 450 MB. It runs on the Mac's GPU via [candle](https://github.com/huggingface/candle).
 
-**Install the model once.** The app itself never downloads anything:
+It is an embedding model, not a chat LLM: it turns text into vectors for search and doesn't generate text. There is no separate model server to start (no Ollama, Python or API key). The app loads the model itself, from local files.
+
+### Running the local model
+
+1. **Install the model once.** This script is the only step that uses the network, and the app never calls it:
+
+   ```sh
+   scripts/fetch-model.sh   # pinned revision + sha256 check → <data-dir>/models/multilingual-e5-small/
+   ```
+
+   With a custom data dir, use the same one for both steps: `OE_DATA_DIR=/path scripts/fetch-model.sh`, then `OE_DATA_DIR=/path scripts/run-sandboxed.sh …` (or `--data-dir /path` when running the binary directly).
+
+2. **Compute the embeddings.** Stop the server first if it's running. If you have never scanned, run `scan` instead; it includes this step.
+
+   ```sh
+   scripts/run-sandboxed.sh embed
+   ```
+
+3. **Start the server.** It loads the model at startup, which can take several seconds while the GPU warms up.
+
+   ```sh
+   scripts/run-sandboxed.sh serve
+   ```
+
+4. **Check it.** The Scan page shows the model, the device (`Metal GPU` or `CPU`) and how much is still pending. `stats` prints the same counts in the terminal. Then try **Search → Meaning**.
+
+The model uses the GPU when Metal is available and the CPU otherwise. To force the CPU (slower):
 
 ```sh
-scripts/fetch-model.sh   # pinned revision + sha256 check → <data-dir>/models/multilingual-e5-small/
+OE_DEVICE=cpu scripts/run-sandboxed.sh serve
 ```
 
-Without the model, everything else works and the semantic features show "model not installed".
+| Problem | Fix |
+|---|---|
+| "Embedding model not installed" | Run `scripts/fetch-model.sh` with the same data dir, then restart the server. |
+| Checksum mismatch in `fetch-model.sh` | Delete `<data-dir>/models/multilingual-e5-small/` and run the script again; it doesn't re-download files that already exist. |
+| "loading model from …" error at startup | A model file is missing or damaged. Run `scripts/fetch-model.sh`; if its check fails, delete the folder and run it again. |
+| Meaning search finds nothing new after `embed` | Restart the server; it reads the vectors into memory at startup. |
+
+To turn semantic search off, delete `<data-dir>/models/multilingual-e5-small/` and restart. Everything else works without the model.
+
+### When the model loads
+
+The model loads once, at startup of a command that needs it, and stays in memory until that process exits. There is no idle unload.
+
+| Command | Loads the model? |
+|---|---|
+| `serve` | Yes, before the web server starts listening. Rescans reuse it. |
+| `scan` | Yes, after the metadata scan, even if nothing needs embedding. |
+| `index`, `embed` | Yes, at the start. |
+| `scan --no-content`, `stats` | No. |
+
+Loading reads the files from `<data-dir>/models/multilingual-e5-small/`, puts the weights on the GPU (or CPU) and runs one warm-up query, so the first search isn't slowed down by shader compilation (about 10 s). The stored vectors are then read into memory.
+
+If the model is missing, `serve`, `scan` and `index` continue without semantic features, and `embed` exits with an error. If you install it while `serve` is running, restart `serve`: it only checks at startup.
+
+### How it works
 
 - **What is embedded:**
   - the folder path and name of every file, so it also covers cloud-only files;

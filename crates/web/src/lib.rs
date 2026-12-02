@@ -72,7 +72,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// Serve on 127.0.0.1:<port>. Never binds any other interface.
+/// Serve on `127.0.0.1:<port>`. Never binds any other interface.
 pub async fn serve(state: Arc<AppState>) -> std::io::Result<()> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, state.port));
     let listener = tokio::net::TcpListener::bind(addr).await?;

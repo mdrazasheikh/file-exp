@@ -5,7 +5,7 @@
 
 mod progress;
 
-pub use progress::{Progress, ProgressSnapshot};
+pub use progress::{Progress, ProgressSnapshot, ScanClaim};
 
 use oe_core::FileRecord;
 use oe_core::ignore::{is_ignored_dir, is_ignored_file};
@@ -24,23 +24,10 @@ pub struct ScanReport {
     pub message: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ScanError {
-    Store(oe_store::StoreError),
-}
-
-impl std::fmt::Display for ScanError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ScanError::Store(e) => write!(f, "{e}"),
-        }
-    }
-}
-impl std::error::Error for ScanError {}
-impl From<oe_store::StoreError> for ScanError {
-    fn from(e: oe_store::StoreError) -> Self {
-        ScanError::Store(e)
-    }
+    #[error("{0}")]
+    Store(#[from] oe_store::StoreError),
 }
 
 /// Run a full or incremental scan. Both use the same code path: new/changed files are
@@ -161,7 +148,6 @@ fn execute(
     };
     // Best effort: record the outcome even if the walk failed.
     store.finish_scan(scan_id, status, counts, message.as_deref())?;
-    progress.finish();
     tracing::info!(scan_id, ?status, ?counts, ?message, "scan finished");
     if let Err(Abort::Store(e)) = result {
         return Err(e.into());

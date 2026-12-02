@@ -20,10 +20,7 @@ fn id_of(store: &Store, path: &str) -> i64 {
 fn run_all(tree: &MemTree, store: &mut Store, index: &ContentIndex) -> oe_store::ContentRunRow {
     run_scan(tree, store, &Progress::default()).unwrap();
     let p = ContentProgress::default();
-    assert!(p.try_claim());
-    let row = job::run(tree, store, index, &p);
-    assert!(!p.snapshot().running);
-    row
+    job::run(tree, store, index, &p)
 }
 
 #[test]

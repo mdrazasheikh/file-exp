@@ -10,4 +10,4 @@ pub mod job;
 mod progress;
 
 pub use index::{ContentIndex, Hit, IndexError};
-pub use progress::{ContentProgress, ContentSnapshot};
+pub use progress::{ContentClaim, ContentProgress, ContentSnapshot};

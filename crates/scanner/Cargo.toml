@@ -2,6 +2,7 @@
 name = "oe-scanner"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
@@ -9,6 +10,7 @@ publish.workspace = true
 oe-core.workspace = true
 oe-source.workspace = true
 oe-store.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

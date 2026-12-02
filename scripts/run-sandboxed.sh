@@ -5,7 +5,8 @@
 # Usage: scripts/run-sandboxed.sh <scan|serve|stats> [args...]
 # Env:   OE_ROOT      (default ~/Library/CloudStorage/OneDrive-Personal)
 #        OE_DATA_DIR  (default ~/Library/Application Support/onedrive-explorer)
-#        OE_BIN       (default target/release/onedrive-explorer, built if missing)
+#        OE_BIN       (run this binary as is; default: target/release/onedrive-explorer,
+#                     rebuilt first so it always matches the source)
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -13,7 +14,7 @@ root=${OE_ROOT:-"$HOME/Library/CloudStorage/OneDrive-Personal"}
 data=${OE_DATA_DIR:-"$HOME/Library/Application Support/onedrive-explorer"}
 bin=${OE_BIN:-"$here/target/release/onedrive-explorer"}
 
-if [ ! -x "$bin" ]; then
+if [ -z "${OE_BIN:-}" ]; then
   (cd "$here" && cargo build --release -p onedrive-explorer)
 fi
 

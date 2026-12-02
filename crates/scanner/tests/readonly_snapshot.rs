@@ -145,7 +145,6 @@ fn build_fixture(root: &Path) {
 
 fn content_job(root: &ReadOnlyRoot, store: &mut Store, index: &ContentIndex) -> ContentRunRow {
     let p = ContentProgress::default();
-    assert!(p.try_claim());
     oe_content::job::run(root, store, index, &p)
 }
 

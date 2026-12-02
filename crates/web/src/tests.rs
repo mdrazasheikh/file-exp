@@ -1,11 +1,17 @@
+use crate::routes::scan::{ScanTarget, run_scan_job};
 use crate::{AppState, router};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use oe_content::{ContentIndex, ContentProgress};
 use oe_scanner::{Progress, run_scan};
 use oe_source::fixture::MemTree;
+use oe_source::{EntryMeta, Listing, OpenError, ReadOnlyFile, RelPath, SourceTree};
 use oe_store::Store;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tower::ServiceExt;
 
 const PORT: u16 = 8787;
@@ -32,8 +38,7 @@ fn state() -> (Arc<AppState>, tempfile::TempDir) {
     let mut store = Store::open(&db).unwrap();
     run_scan(tree.as_ref(), &mut store, &Progress::default()).unwrap();
     let content = Arc::new(ContentIndex::open_in_ram().unwrap());
-    let cp = Arc::new(ContentProgress::default());
-    assert!(cp.try_claim());
+    let cp = ContentProgress::default();
     oe_content::job::run(tree.as_ref(), &mut store, &content, &cp);
     let st = AppState {
         store: Mutex::new(store),
@@ -316,4 +321,136 @@ async fn related_sections_and_versions_page() {
     assert!(body.contains("Modified within 10 minutes"), "{body}");
     let (st, _) = get(&s, "/versions", HOST).await;
     assert_eq!(st, StatusCode::OK);
+}
+
+/// Tree that calls `on_list` / `on_open` before delegating, to act in the middle of a job.
+struct HookTree {
+    inner: MemTree,
+    on_list: Box<dyn Fn() + Send + Sync>,
+    on_open: Box<dyn Fn() + Send + Sync>,
+}
+
+impl SourceTree for HookTree {
+    fn root_display(&self) -> &Path {
+        self.inner.root_display()
+    }
+    fn stat(&self, rel: &RelPath) -> io::Result<EntryMeta> {
+        self.inner.stat(rel)
+    }
+    fn read_dir(&self, rel: &RelPath) -> io::Result<Listing> {
+        (self.on_list)();
+        self.inner.read_dir(rel)
+    }
+    fn open_read(&self, rel: &RelPath, max_size: u64) -> Result<ReadOnlyFile, OpenError> {
+        (self.on_open)();
+        self.inner.open_read(rel, max_size)
+    }
+}
+
+/// State whose tree holds one not yet indexed file, so a scan job runs the content job too.
+fn hooked_state(
+    on_list: impl Fn() + Send + Sync + 'static,
+    on_open: impl Fn() + Send + Sync + 'static,
+    progress: Arc<Progress>,
+) -> (AppState, tempfile::TempDir) {
+    let (s, dir) = state();
+    let mut s = Arc::into_inner(s).unwrap();
+    let inner = MemTree::new();
+    inner.file_with("Notes/fresh.txt", b"not indexed yet", 1_700_000_500);
+    s.tree = Arc::new(HookTree {
+        inner,
+        on_list: Box::new(on_list),
+        on_open: Box::new(on_open),
+    });
+    s.progress = progress;
+    (s, dir)
+}
+
+#[test]
+fn scan_job_does_not_release_a_claim_taken_during_its_content_job() {
+    let progress = Arc::new(Progress::default());
+    let (p, other) = (progress.clone(), Arc::new(Mutex::new(None)));
+    let slot = other.clone();
+    let (s, _d) = hooked_state(
+        || {},
+        move || {
+            slot.lock().unwrap().get_or_insert_with(|| p.try_claim());
+        },
+        progress.clone(),
+    );
+    let claim = progress.try_claim().unwrap();
+    run_scan_job(&s, claim, ScanTarget::Full);
+    assert!(other.lock().unwrap().is_some(), "content job must have run");
+    assert!(
+        progress.snapshot().running,
+        "the other scan's claim was released"
+    );
+}
+
+#[test]
+fn panicking_scan_job_releases_its_claim() {
+    let progress = Arc::new(Progress::default());
+    let (s, _d) = hooked_state(|| panic!("boom"), || {}, progress.clone());
+    let claim = progress.try_claim().unwrap();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_scan_job(&s, claim, ScanTarget::Full);
+    }));
+    assert!(r.is_err(), "the tree must have panicked");
+    assert!(!progress.snapshot().running, "claim leaked");
+}
+
+#[test]
+fn panicking_content_job_releases_its_claim() {
+    let progress = Arc::new(Progress::default());
+    let (s, _d) = hooked_state(|| {}, || panic!("boom"), progress.clone());
+    let claim = progress.try_claim().unwrap();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_scan_job(&s, claim, ScanTarget::Full);
+    }));
+    assert!(r.is_err(), "the content job must have panicked");
+    let snap = s.content_progress.snapshot();
+    assert_eq!((snap.running, snap.phase), (false, "idle"), "claim leaked");
+}
+
+#[test]
+fn watch_service_survives_a_panicking_rescan() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = calls.clone();
+    let (s, _d) = hooked_state(
+        move || assert!(c.fetch_add(1, Relaxed) > 0, "boom on the first scan"),
+        || {},
+        Arc::new(Progress::default()),
+    );
+    // Left running: the service has no stop signal, it ends with the test process.
+    crate::watch::spawn(Arc::new(s), None, Some(Duration::from_millis(10)));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while calls.load(Relaxed) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(calls.load(Relaxed) >= 2, "service died after the panic");
+}
+
+/// With `no-referrer`, browsers send `Origin: null` on form POSTs, which the same-origin
+/// guard refuses, so no button in the UI works.
+#[tokio::test]
+async fn referrer_policy_keeps_origin_on_own_forms() {
+    let (s, _d) = state();
+    let req = Request::get("/")
+        .header(header::HOST, HOST)
+        .body(Body::empty())
+        .unwrap();
+    let resp = router(s).oneshot(req).await.unwrap();
+    assert_eq!(resp.headers()[header::REFERRER_POLICY], "same-origin");
+}
+
+#[tokio::test]
+async fn refuses_null_origin() {
+    let (s, _d) = state();
+    let req = Request::post("/scan/rescan")
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, "null")
+        .body(Body::empty())
+        .unwrap();
+    let resp = router(s).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }

@@ -187,7 +187,6 @@ fn index_content(cfg: &Config, root: &ReadOnlyRoot, store: &mut Store) -> Result
     let index = open_content_index(cfg)?;
     let engine = load_engine(cfg, store)?;
     let progress = ContentProgress::default();
-    progress.try_claim();
     tracing::info!("indexing content, hashing for exact duplicates, embedding");
     let (row, embed) = oe_semantic::pipeline::run(root, store, &index, engine.as_ref(), &progress);
     println!(

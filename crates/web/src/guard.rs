@@ -45,9 +45,11 @@ pub async fn local_only(State(state): State<Arc<AppState>>, req: Request, next: 
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // Not "no-referrer": browsers then send `Origin: null` on our own form POSTs, which the
+    // check above refuses.
     h.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
+        HeaderValue::from_static("same-origin"),
     );
     resp
 }

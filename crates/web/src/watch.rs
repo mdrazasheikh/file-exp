@@ -3,8 +3,10 @@
 
 use crate::AppState;
 use crate::routes::scan::{ScanTarget, run_scan_job};
+use oe_scanner::ScanClaim;
 use oe_source::{Change, ChangeWatcher, RelPath};
 use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -100,6 +102,20 @@ pub fn spawn(
         .expect("spawn watch-service thread")
 }
 
+/// Run one automatic scan job. A panic in it is reported but must not end the service; the
+/// changes it covered are picked up by the next full rescan.
+fn auto_scan(state: &AppState, claim: ScanClaim, target: ScanTarget, mut what: String) {
+    // Unwind-safe: the job has its own DB connection, and its claims are released on drop.
+    if catch_unwind(AssertUnwindSafe(|| run_scan_job(state, claim, target))).is_err() {
+        tracing::error!(what = %what, "automatic rescan panicked");
+        what.push_str(" — crashed, see log");
+    }
+    update(state, |s| {
+        s.last_auto_scan = Some(now_secs());
+        s.last_auto_scan_what = what;
+    });
+}
+
 fn service(state: Arc<AppState>, mut watcher: Option<ChangeWatcher>, periodic: Option<Duration>) {
     let mut deb = Debouncer::default();
     let mut next_periodic = periodic.map(|d| Instant::now() + d);
@@ -132,27 +148,26 @@ fn service(state: Arc<AppState>, mut watcher: Option<ChangeWatcher>, periodic: O
         }
 
         let now = Instant::now();
-        if deb.ready(now) && state.progress.try_claim() {
+        if deb.ready(now)
+            && let Some(claim) = state.progress.try_claim()
+        {
             let target = deb.take();
             let what = target.describe();
             tracing::info!(what = %what, "change detected; rescanning");
-            run_scan_job(&state, target);
-            update(&state, |s| {
-                s.last_auto_scan = Some(now_secs());
-                s.last_auto_scan_what = what;
-                s.pending = 0;
-            });
+            auto_scan(&state, claim, target, what);
+            update(&state, |s| s.pending = 0);
         } else if let (Some(due), Some(every)) = (next_periodic, periodic)
             && now >= due
-            && state.progress.try_claim()
+            && let Some(claim) = state.progress.try_claim()
         {
             tracing::info!("periodic rescan");
-            run_scan_job(&state, ScanTarget::Full);
+            auto_scan(
+                &state,
+                claim,
+                ScanTarget::Full,
+                "periodic full rescan".into(),
+            );
             next_periodic = Some(Instant::now() + every);
-            update(&state, |s| {
-                s.last_auto_scan = Some(now_secs());
-                s.last_auto_scan_what = "periodic full rescan".into();
-            });
         }
     }
 }

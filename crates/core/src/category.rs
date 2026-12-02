@@ -1,6 +1,52 @@
 use std::fmt;
 use std::str::FromStr;
 
+/// Installers, application/OS packages and the disk images they ship in. Existing rows are
+/// recategorized by a store migration: when adding an extension here, add a migration too.
+/// Generic extensions (`bin`, `img`, `run`) are left out on purpose.
+pub const PACKAGE_EXTS: &[&str] = &[
+    // Windows
+    "exe",
+    "msi",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "msp",
+    "msu",
+    "cab",
+    // macOS
+    "dmg",
+    "pkg",
+    "mpkg",
+    "xip",
+    // Linux
+    "deb",
+    "rpm",
+    "snap",
+    "flatpak",
+    "flatpakref",
+    "appimage",
+    // Mobile
+    "apk",
+    "apks",
+    "xapk",
+    "aab",
+    "ipa",
+    // Disk images
+    "iso",
+    // Language, editor and browser packages
+    "jar",
+    "war",
+    "ear",
+    "whl",
+    "gem",
+    "nupkg",
+    "vsix",
+    "crx",
+    "xpi",
+];
+
 /// Rule-based file category derived from the (lowercase) extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Category {
@@ -12,12 +58,13 @@ pub enum Category {
     Video,
     Audio,
     Archives,
+    Packages,
     Code,
     Other,
 }
 
 impl Category {
-    pub const ALL: [Category; 10] = [
+    pub const ALL: [Category; 11] = [
         Category::Documents,
         Category::Spreadsheets,
         Category::Presentations,
@@ -26,6 +73,7 @@ impl Category {
         Category::Video,
         Category::Audio,
         Category::Archives,
+        Category::Packages,
         Category::Code,
         Category::Other,
     ];
@@ -49,8 +97,10 @@ impl Category {
             | "3gp" | "mts" | "m2ts" => Category::Video,
             "mp3" | "m4a" | "aac" | "wav" | "flac" | "ogg" | "oga" | "opus" | "wma" | "aiff"
             | "aif" | "alac" | "mid" | "midi" => Category::Audio,
-            "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "dmg" | "iso"
-            | "cab" => Category::Archives,
+            "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" => {
+                Category::Archives
+            }
+            e if PACKAGE_EXTS.contains(&e) => Category::Packages,
             "rs" | "py" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "java" | "kt" | "c" | "h"
             | "cpp" | "hpp" | "cc" | "cs" | "go" | "rb" | "php" | "swift" | "m" | "sh" | "bash"
             | "zsh" | "ps1" | "bat" | "sql" | "html" | "htm" | "css" | "scss" | "json" | "yaml"
@@ -70,6 +120,7 @@ impl Category {
             Category::Video => "video",
             Category::Audio => "audio",
             Category::Archives => "archives",
+            Category::Packages => "packages",
             Category::Code => "code",
             Category::Other => "other",
         }
@@ -107,6 +158,10 @@ mod tests {
         assert_eq!(Category::from_ext("m4a"), Category::Audio);
         assert_eq!(Category::from_ext("zip"), Category::Archives);
         assert_eq!(Category::from_ext("rs"), Category::Code);
+        for ext in ["exe", "MSI", "dmg", "pkg", "iso", "deb", "apk", "jar"] {
+            assert_eq!(Category::from_ext(ext).as_str(), "packages", "{ext}");
+        }
+        assert_eq!(Category::from_ext("bin"), Category::Other, "too generic");
         assert_eq!(Category::from_ext(""), Category::Other);
         assert_eq!(Category::from_ext("weird"), Category::Other);
     }

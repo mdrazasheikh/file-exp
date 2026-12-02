@@ -6,8 +6,8 @@ use oe_content::{ContentIndex, ContentProgress};
 use oe_source::SourceTree;
 use oe_store::{ContentRunRow, Store};
 
-/// Run content job, then (if a model is installed) the embedding job. The caller must have
-/// claimed `progress`; it is released when this returns.
+/// Run content job, then (if a model is installed) the embedding job. If `progress` is
+/// shared, the caller must hold its claim for the whole call.
 pub fn run(
     tree: &dyn SourceTree,
     store: &mut Store,
@@ -18,12 +18,11 @@ pub fn run(
     ContentRunRow,
     Option<Result<crate::job::EmbedReport, String>>,
 ) {
-    // Releases `progress` when done.
     let row = oe_content::job::run(tree, store, content, progress);
     let Some(engine) = engine else {
         return (row, None);
     };
-    if row.status != "ok" || !progress.try_claim() {
+    if row.status != "ok" {
         return (row, None);
     }
     let result = crate::job::run(store, content, &engine.embedder, progress)
@@ -44,6 +43,5 @@ pub fn run(
         ),
         Err(e) => tracing::error!(error = %e, "embedding job failed"),
     }
-    progress.release();
     (row, Some(result))
 }

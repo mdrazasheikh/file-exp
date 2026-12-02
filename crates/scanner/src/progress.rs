@@ -1,4 +1,5 @@
 use oe_store::ScanCounts;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
 
 /// Live scan progress, shareable across threads (e.g. with the web UI).
@@ -20,21 +21,28 @@ pub struct ProgressSnapshot {
     pub counts: ScanCounts,
 }
 
+/// Exclusive right to run a scan, from [`Progress::try_claim`]. Released exactly once, on
+/// drop — also when the scan panics.
+#[derive(Debug)]
+#[must_use = "dropping the claim releases it"]
+pub struct ScanClaim(Arc<Progress>);
+
+impl Drop for ScanClaim {
+    fn drop(&mut self) {
+        self.0.running.store(false, Relaxed);
+    }
+}
+
 impl Progress {
-    /// Atomically claim the "running" slot. Returns false if a scan is already running.
-    pub fn try_claim(&self) -> bool {
+    /// Atomically claim the "running" slot. Returns `None` if a scan is already running.
+    pub fn try_claim(self: &Arc<Self>) -> Option<ScanClaim> {
         self.running
             .compare_exchange(false, true, Relaxed, Relaxed)
             .is_ok()
-    }
-
-    /// Release a claim without running (e.g. failed to start).
-    pub fn release(&self) {
-        self.running.store(false, Relaxed);
+            .then(|| ScanClaim(Arc::clone(self)))
     }
 
     pub(crate) fn start(&self, scan_id: i64) {
-        self.running.store(true, Relaxed);
         self.scan_id.store(scan_id, Relaxed);
         for c in [
             &self.seen,
@@ -45,10 +53,6 @@ impl Progress {
         ] {
             c.store(0, Relaxed);
         }
-    }
-
-    pub(crate) fn finish(&self) {
-        self.running.store(false, Relaxed);
     }
 
     pub(crate) fn add_batch(&self, seen: u64, added: u64, updated: u64) {

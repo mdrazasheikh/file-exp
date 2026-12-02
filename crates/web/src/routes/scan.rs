@@ -4,8 +4,10 @@ use crate::view;
 use askama::Template;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect};
+use oe_content::ContentClaim;
 use oe_content::indexer::{MAX_FILE_BYTES, SUPPORTED_EXTS};
 use oe_core::human;
+use oe_scanner::ScanClaim;
 use oe_store::{ScanStatus, Store};
 use std::sync::Arc;
 
@@ -231,9 +233,9 @@ pub async fn page(State(state): State<Arc<AppState>>) -> WebResult {
     render(&page)
 }
 
-/// Run the content job (index + hash) with its own DB connection. Caller has claimed
-/// `content_progress`; it is released by the job.
-fn content_job(st: &AppState, store: &mut Store) {
+/// Run the content job (index + hash + embed) with its own DB connection. `_claim` (from
+/// `st.content_progress`) is held until it returns or panics.
+fn content_job(st: &AppState, _claim: ContentClaim, store: &mut Store) {
     oe_semantic::pipeline::run(
         st.tree.as_ref(),
         store,
@@ -260,9 +262,10 @@ impl ScanTarget {
     }
 }
 
-/// Run a scan (caller has claimed `progress`; released here), then — if it succeeded —
-/// the content/hash/embedding pipeline. Blocking; call from a worker thread.
-pub fn run_scan_job(st: &AppState, target: ScanTarget) {
+/// Run a scan, then — if it succeeded — the content/hash/embedding pipeline. `claim` (from
+/// `st.progress`) is held for the scan only, so another scan may start during the pipeline.
+/// Blocking; call from a worker thread.
+pub fn run_scan_job(st: &AppState, claim: ScanClaim, target: ScanTarget) {
     let result = Store::open(&st.db_path)
         .map_err(|e| e.to_string())
         .and_then(|mut store| {
@@ -275,38 +278,36 @@ pub fn run_scan_job(st: &AppState, target: ScanTarget) {
                 }
             }
             .map_err(|e| e.to_string())?;
-            st.progress.release();
-            if r.status == ScanStatus::Ok && st.content_progress.try_claim() {
-                content_job(st, &mut store);
+            drop(claim);
+            if r.status == ScanStatus::Ok
+                && let Some(claim) = st.content_progress.try_claim()
+            {
+                content_job(st, claim, &mut store);
             }
             Ok(())
         });
     if let Err(e) = result {
         tracing::error!(error = %e, "scan failed");
     }
-    st.progress.release();
 }
 
 /// Start an incremental rescan in the background (read-only on the source tree); after a
 /// successful scan, index content, hash and embed.
 pub async fn rescan(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    if state.progress.try_claim() {
+    if let Some(claim) = state.progress.try_claim() {
         let st = state.clone();
-        tokio::task::spawn_blocking(move || run_scan_job(&st, ScanTarget::Full));
+        tokio::task::spawn_blocking(move || run_scan_job(&st, claim, ScanTarget::Full));
     }
     Redirect::to("/scan")
 }
 
 /// Run only the content job (index + hash).
 pub async fn content_run(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    if state.content_progress.try_claim() {
+    if let Some(claim) = state.content_progress.try_claim() {
         let st = state.clone();
         tokio::task::spawn_blocking(move || match Store::open(&st.db_path) {
-            Ok(mut store) => content_job(&st, &mut store),
-            Err(e) => {
-                tracing::error!(error = %e, "content job failed to start");
-                st.content_progress.release();
-            }
+            Ok(mut store) => content_job(&st, claim, &mut store),
+            Err(e) => tracing::error!(error = %e, "content job failed to start"),
         });
     }
     Redirect::to("/scan")

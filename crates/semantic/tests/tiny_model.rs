@@ -99,7 +99,6 @@ fn job_embeds_names_and_content_incrementally() {
     run_scan(&tree, &mut store, &Progress::default()).unwrap();
     let content = ContentIndex::open_in_ram().unwrap();
     let p = ContentProgress::default();
-    assert!(p.try_claim());
     oe_content::job::run(&tree, &mut store, &content, &p);
     let before_opens = tree.opened_paths().len();
 

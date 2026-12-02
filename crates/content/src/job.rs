@@ -6,8 +6,8 @@ use crate::{ContentProgress, hasher, indexer};
 use oe_source::SourceTree;
 use oe_store::{ContentRunRow, Store};
 
-/// Run indexing + hashing. The caller must have claimed `progress` (`try_claim`); it is
-/// released here. Errors are recorded in the run row and returned as the message.
+/// Run indexing + hashing. If `progress` is shared, the caller must hold its claim
+/// (`try_claim`) for the whole call. Errors are recorded in the run row and returned as the message.
 pub fn run(
     tree: &dyn SourceTree,
     store: &mut Store,
@@ -24,7 +24,6 @@ pub fn run(
     match store.begin_content_run() {
         Ok(id) => row.id = id,
         Err(e) => {
-            progress.release();
             row.status = "failed".into();
             row.message = Some(e.to_string());
             return row;
@@ -64,6 +63,5 @@ pub fn run(
         hashed = row.hashed,
         "content job finished"
     );
-    progress.release();
     row
 }

@@ -1,5 +1,5 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 /// Live progress of the content job (hashing + indexing), shared with the UI.
 #[derive(Debug, Default)]
@@ -25,9 +25,22 @@ pub struct ContentSnapshot {
     pub hashed: u64,
 }
 
+/// Exclusive right to run the content job (and the embedding job after it), from
+/// [`ContentProgress::try_claim`]. Released exactly once, on drop — also on panic.
+#[derive(Debug)]
+#[must_use = "dropping the claim releases it"]
+pub struct ContentClaim(Arc<ContentProgress>);
+
+impl Drop for ContentClaim {
+    fn drop(&mut self) {
+        self.0.set_phase("idle");
+        self.0.running.store(false, Relaxed);
+    }
+}
+
 impl ContentProgress {
-    /// Claim the running slot; false if a content job is already running.
-    pub fn try_claim(&self) -> bool {
+    /// Claim the running slot; `None` if a content job is already running.
+    pub fn try_claim(self: &Arc<Self>) -> Option<ContentClaim> {
         let ok = self
             .running
             .compare_exchange(false, true, Relaxed, Relaxed)
@@ -44,12 +57,7 @@ impl ContentProgress {
                 c.store(0, Relaxed);
             }
         }
-        ok
-    }
-
-    pub fn release(&self) {
-        self.set_phase("idle");
-        self.running.store(false, Relaxed);
+        ok.then(|| ContentClaim(Arc::clone(self)))
     }
 
     pub fn request_cancel(&self) {

@@ -2124,6 +2124,7 @@ dependencies = [
  "oe-source",
  "oe-store",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
  "xattr",
 ]
