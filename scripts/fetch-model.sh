@@ -4,14 +4,15 @@
 # This is a separate, explicitly-run script. The app itself NEVER downloads anything
 # (CLAUDE.md rule 1) and only loads the model from <data-dir>/models/<name>/.
 #
-# Env: OE_DATA_DIR (default ~/Library/Application Support/onedrive-explorer)
+# Env: OE_DATA_DIR (default data/ in the project folder)
 set -eu
 
+here=$(cd "$(dirname "$0")/.." && pwd -P)
 model=multilingual-e5-small
 repo=intfloat/multilingual-e5-small
 # Pinned revision: the files are immutable at this commit.
 rev=614241f622f53c4eeff9890bdc4f31cfecc418b3
-data=${OE_DATA_DIR:-"$HOME/Library/Application Support/onedrive-explorer"}
+data=${OE_DATA_DIR:-"$here/data"}
 dest="$data/models/$model"
 
 mkdir -p "$dest"

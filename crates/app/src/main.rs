@@ -22,7 +22,7 @@ struct Cli {
     /// Folder to index (read-only). Default: ~/Library/CloudStorage/OneDrive-Personal
     #[arg(long, global = true)]
     root: Option<PathBuf>,
-    /// App-data dir (DB, indexes, config). Default: ~/Library/Application Support/onedrive-explorer
+    /// App-data dir (DB, indexes, config). Default: data/ in the project folder
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]

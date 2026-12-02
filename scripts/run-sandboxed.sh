@@ -4,14 +4,14 @@
 #   - no outbound network
 # Usage: scripts/run-sandboxed.sh <scan|serve|stats> [args...]
 # Env:   OE_ROOT      (default ~/Library/CloudStorage/OneDrive-Personal)
-#        OE_DATA_DIR  (default ~/Library/Application Support/onedrive-explorer)
+#        OE_DATA_DIR  (default data/ in the project folder)
 #        OE_BIN       (run this binary as is; default: target/release/onedrive-explorer,
 #                     rebuilt first so it always matches the source)
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 root=${OE_ROOT:-"$HOME/Library/CloudStorage/OneDrive-Personal"}
-data=${OE_DATA_DIR:-"$HOME/Library/Application Support/onedrive-explorer"}
+data=${OE_DATA_DIR:-"$here/data"}
 bin=${OE_BIN:-"$here/target/release/onedrive-explorer"}
 
 if [ -z "${OE_BIN:-}" ]; then

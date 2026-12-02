@@ -23,7 +23,7 @@ The app must never write, modify, rename, move, delete, touch, or set xattrs/per
 - **Test layer:** `crates/scanner/tests/readonly_snapshot.rs` snapshots a fixture tree (paths, sizes, mtimes, ctimes, modes, flags, inodes, xattrs, contents — everything except atime) before/after scan + rescan + content indexing + hashing and asserts equality. Keep it passing; extend it when adding source-touching features.
 - **If a feature seems to need writing to the source tree: STOP and ask the user. Do not implement it.**
 
-The ONLY place the app writes is its data dir: `~/Library/Application Support/onedrive-explorer/` (SQLite DB, content index, config). Overridable via `--data-dir` / config. Startup refuses a data dir that is inside the indexed root (and vice versa).
+The ONLY place the app writes is its data dir: `data/` in the project folder, git-ignored (SQLite DB, content index, model, config). Overridable via `--data-dir` / config. Startup refuses a data dir that is inside the indexed root (and vice versa).
 
 ### 3. Local-only
 - Web server binds `127.0.0.1` only. Never `0.0.0.0` / `::`. Validate the `Host` header (reject non-localhost → DNS-rebinding guard). State-changing routes are POST-only.

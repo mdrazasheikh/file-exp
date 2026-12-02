@@ -136,13 +136,12 @@ fn job_embeds_names_and_content_incrementally() {
 #[test]
 #[ignore]
 fn real_model_understands_meaning_across_languages() {
-    let dir =
-        std::env::var("OE_MODEL_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::env::var("HOME").map(std::path::PathBuf::from).unwrap()
-            .join("Library/Application Support/onedrive-explorer/models/multilingual-e5-small")
-            });
+    let dir = std::env::var("OE_MODEL_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data/models/multilingual-e5-small")
+        });
     let e = Embedder::load(&dir, oe_semantic::MODEL_NAME).unwrap();
     assert_eq!(e.dims(), 384);
     let q = e.embed_query("rental contract for my apartment").unwrap();

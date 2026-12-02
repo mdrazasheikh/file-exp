@@ -7,7 +7,7 @@ A local, **read-only** explorer for your OneDrive folder on macOS. It indexes fi
 - **Doesn't download cloud-only files.** Only files already on your Mac are read for content. Cloud-only ("dataless") files are skipped, and the app also sets a macOS kernel policy (`IOPOL_MATERIALIZE_DATALESS_FILES_OFF`) at startup, so any accidental access to a cloud-only file fails instead of downloading it. The app refuses to start if that policy can't be set.
 - **One accepted side effect:** reading a file's content makes macOS update its *last-access time* (atime), because the volume isn't mounted with `noatime`. Nothing else changes: not content, mtime, ctime, permissions or xattrs. Each file version is read once, because indexing is incremental.
 
-It writes only to `~/Library/Application Support/onedrive-explorer/` (`index.sqlite`, `content-index/`, `models/`, optional `config.toml`).
+It writes only to `data/` in this project folder (`index.sqlite`, `content-index/`, `models/`, optional `config.toml`). The folder is git-ignored. Its path is fixed at build time, so rebuild after moving the project.
 
 ## Requirements
 
@@ -68,7 +68,7 @@ onedrive-explorer --root ~/Library/CloudStorage/OneDrive-Personal --data-dir /pa
 ```
 
 ```toml
-# ~/Library/Application Support/onedrive-explorer/config.toml
+# data/config.toml
 root = "/Users/me/Library/CloudStorage/OneDrive-Personal"
 port = 8787
 watch = true                   # FSEvents change watching while serving

@@ -5,18 +5,18 @@ use oe_core::Config;
 use oe_core::config::{ConfigFile, DEFAULT_PORT, DEFAULT_RESCAN_MINUTES};
 use std::path::{Path, PathBuf};
 
-pub const APP_DIR: &str = "onedrive-explorer";
-
 fn home() -> Result<PathBuf> {
     dirs::home_dir().context("cannot determine home directory")
 }
 
+/// `<project>/data`: everything the app stores stays in the project folder. The path is
+/// fixed at build time, so rebuild after moving the project.
 pub fn default_data_dir() -> Result<PathBuf> {
-    // macOS: ~/Library/Application Support/onedrive-explorer
-    Ok(dirs::data_dir()
-        .map(Ok)
-        .unwrap_or_else(|| home().map(|h| h.join(".local/share")))?
-        .join(APP_DIR))
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .context("cannot determine the project folder")?;
+    Ok(project.join("data"))
 }
 
 pub fn default_root() -> Result<PathBuf> {
@@ -77,5 +77,19 @@ fn load_file(path: &Path) -> Result<ConfigFile> {
         Ok(s) => toml::from_str(&s).with_context(|| format!("parsing {}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ConfigFile::default()),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_data_dir_is_inside_the_project() {
+        let dir = default_data_dir().unwrap();
+        let project = dir.parent().unwrap();
+        assert!(dir.ends_with("data"), "{}", dir.display());
+        assert!(project.join("Cargo.lock").is_file(), "{}", dir.display());
+        assert!(project.join("scripts/run-sandboxed.sh").is_file());
     }
 }

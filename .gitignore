@@ -3,8 +3,8 @@
 **/*.rs.bk
 *.pdb
 
-# Local app data accidentally created in the repo (real data lives in
-# ~/Library/Application Support/onedrive-explorer/)
+# Local app data: index, embeddings, model, config
+/data/
 *.db
 *.sqlite
 *.sqlite-wal
