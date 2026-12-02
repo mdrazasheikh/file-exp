@@ -31,7 +31,7 @@
 </table>
 <p><a href="{{ same_name_href }}">Search for similar names</a></p>
 <h2>Related files</h2>
-{% if other_formats.is_empty() && other_versions.is_empty() && co_modified.is_empty() %}<p class="muted">Nothing related found.</p>{% endif %}
+{% if other_formats.is_empty() && other_versions.is_empty() && co_modified.is_empty() && similar.is_empty() %}<p class="muted">Nothing related found.</p>{% endif %}
 {% if !other_formats.is_empty() %}
 <h3>Same name, other formats</h3>
 <table class="files compact">
@@ -61,6 +61,14 @@
   {% endfor %}
 </table>
 {% if self.co_is_bulk() %}</details>{% endif %}
+{% endif %}
+{% if !similar.is_empty() %}
+<h3>Similar files <span class="muted">({{ similar_note }}, semantic)</span></h3>
+<table class="files compact">
+  {% for d in similar %}
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %} <span class="score">{{ d.score }}</span></td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="date">{{ d.modified }}</td></tr>
+  {% endfor %}
+</table>
 {% endif %}
 {% if !exact_dupes.is_empty() %}
 <h2>Exact duplicates (identical content)</h2>

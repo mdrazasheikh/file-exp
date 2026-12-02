@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use oe_core::Config;
-use oe_core::config::{ConfigFile, DEFAULT_PORT};
+use oe_core::config::{ConfigFile, DEFAULT_PORT, DEFAULT_RESCAN_MINUTES};
 use std::path::{Path, PathBuf};
 
 pub const APP_DIR: &str = "onedrive-explorer";
@@ -61,6 +61,10 @@ pub fn resolve(
         root,
         data_dir,
         port: port.or(file_cfg.port).unwrap_or(DEFAULT_PORT),
+        watch: file_cfg.watch.unwrap_or(true),
+        rescan_interval_minutes: file_cfg
+            .rescan_interval_minutes
+            .unwrap_or(DEFAULT_RESCAN_MINUTES),
     };
     if let Err(e) = cfg.check_separation() {
         bail!(e);

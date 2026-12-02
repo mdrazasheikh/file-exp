@@ -109,6 +109,7 @@ struct SearchPage {
     pager: Vec<PageLink>,
     has_filters: bool,
     content_mode: bool,
+    meaning_mode: bool,
     note: String,
     all_tags: Vec<String>,
     /// Current URL (for returning after bulk tagging).
@@ -132,12 +133,79 @@ fn sort_rows(rows: &mut [oe_store::FileRow], key: SortKey, desc: bool) {
     });
 }
 
+/// Max semantic hits considered: similarity has a long, meaningless tail.
+const MEANING_TOP: usize = 200;
+
+/// Rows for ranked ids, filtered by the non-text filters, ordered by rank (or by an explicit
+/// column sort), then paginated.
+fn ranked_page(
+    store: &oe_store::Store,
+    q: &oe_store::SearchQuery,
+    explicit_sort: bool,
+    ranked_ids: &[i64],
+) -> Result<oe_store::Page<oe_store::FileRow>, super::WebError> {
+    let rank: std::collections::HashMap<i64, usize> = ranked_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (*id, i))
+        .collect();
+    let mut rows = store.filter_ids(q, ranked_ids)?;
+    if explicit_sort {
+        sort_rows(&mut rows, q.sort, q.desc);
+    } else {
+        rows.sort_by_key(|r| rank.get(&r.id).copied().unwrap_or(usize::MAX));
+    }
+    let total = rows.len() as u64;
+    let per_page = q.per_page as usize;
+    let start = (q.page.max(1) as usize - 1) * per_page;
+    Ok(oe_store::Page {
+        items: rows.into_iter().skip(start).take(per_page).collect(),
+        total,
+        page: q.page.max(1),
+        per_page: q.per_page,
+    })
+}
+
 pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -> WebResult {
     let q = p.to_query();
-    let content_mode = opt(&p.mode) == Some("content");
+    let mode = opt(&p.mode).unwrap_or("");
+    let content_mode = mode == "content";
+    let meaning_mode = mode == "meaning";
+    let ranked_mode = content_mode || meaning_mode;
     let store = lock(&state)?;
     let mut note = String::new();
-    let (res, snippets) = if content_mode && !q.text.trim().is_empty() {
+    let mut scores: std::collections::HashMap<i64, f32> = Default::default();
+    let (res, snippets) = if meaning_mode && !q.text.trim().is_empty() {
+        match &state.semantic {
+            Some(engine) => {
+                let hits = engine.search(&q.text, MEANING_TOP).map_err(|e| {
+                    super::WebError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+                })?;
+                let ids: Vec<i64> = hits.iter().map(|h| h.0).collect();
+                scores = hits.into_iter().collect();
+                note = format!(
+                    "top {} by meaning (names of all files + text of local documents)",
+                    MEANING_TOP
+                );
+                (
+                    ranked_page(&store, &q, opt(&p.sort).is_some(), &ids)?,
+                    Default::default(),
+                )
+            }
+            None => {
+                note = "Semantic search needs the embedding model — see the Scan page.".into();
+                (
+                    oe_store::Page {
+                        items: vec![],
+                        total: 0,
+                        page: 1,
+                        per_page: q.per_page,
+                    },
+                    Default::default(),
+                )
+            }
+        }
+    } else if content_mode && !q.text.trim().is_empty() {
         let (count, hits) = state.content.search(&q.text, CONTENT_TOP)?;
         if count > CONTENT_TOP {
             note = format!(
@@ -146,22 +214,10 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
                 human::count(CONTENT_TOP as u64)
             );
         }
-        let rank: std::collections::HashMap<i64, usize> = hits
-            .iter()
-            .enumerate()
-            .map(|(i, h)| (h.file_id, i))
-            .collect();
         let ids: Vec<i64> = hits.iter().map(|h| h.file_id).collect();
-        let mut rows = store.filter_ids(&q, &ids)?;
-        if opt(&p.sort).is_some() {
-            sort_rows(&mut rows, q.sort, q.desc);
-        } else {
-            rows.sort_by_key(|r| rank.get(&r.id).copied().unwrap_or(usize::MAX));
-        }
-        let total = rows.len() as u64;
-        let per_page = q.per_page as usize;
-        let start = (q.page.max(1) as usize - 1) * per_page;
-        let items: Vec<_> = rows.into_iter().skip(start).take(per_page).collect();
+        let page = ranked_page(&store, &q, opt(&p.sort).is_some(), &ids)?;
+        let items = page.items;
+        let total = page.total;
         let page_ids: Vec<i64> = items.iter().map(|r| r.id).collect();
         let snippets: std::collections::HashMap<i64, String> = state
             .content
@@ -181,6 +237,9 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
         if content_mode {
             note = "Enter words to search inside file contents.".into();
         }
+        if meaning_mode {
+            note = "Describe what you are looking for, in any language.".into();
+        }
         (store.search(&q)?, Default::default())
     };
     let headers = [
@@ -192,7 +251,7 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
     ]
     .into_iter()
     .map(|(label, key)| {
-        let active = q.sort == key && !(content_mode && opt(&p.sort).is_none());
+        let active = q.sort == key && !(ranked_mode && opt(&p.sort).is_none());
         let next_desc = if active {
             !q.desc
         } else {
@@ -237,6 +296,10 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
             .map(|r| {
                 let mut v = FileView::from(r);
                 v.snippet = snippets.get(&r.id).cloned().unwrap_or_default();
+                v.score = scores
+                    .get(&r.id)
+                    .map(|s| format!("{:.0}%", s * 100.0))
+                    .unwrap_or_default();
                 v.tags = view::chips(tags_by_path.get(&r.rec.path).map_or(&[][..], |v| v));
                 v
             })
@@ -245,6 +308,7 @@ pub async fn page(State(state): State<Arc<AppState>>, Query(p): Query<Params>) -
         pager,
         has_filters,
         content_mode,
+        meaning_mode,
         note,
         p,
     };

@@ -6,7 +6,7 @@
 #![allow(clippy::disallowed_methods, reason = "fixture setup in a temp dir")]
 
 use oe_content::{ContentIndex, ContentProgress};
-use oe_scanner::{Progress, run_scan};
+use oe_scanner::{Progress, run_partial_scan, run_scan};
 use oe_source::ReadOnlyRoot;
 use oe_store::{ContentRunRow, ScanStatus, Store};
 use std::collections::BTreeMap;
@@ -161,6 +161,8 @@ fn scan_index_hash_leave_source_tree_untouched() {
     assert!(before.len() >= 15, "fixture should be non-trivial");
 
     let root = ReadOnlyRoot::open(src.path()).unwrap();
+    // A live FSEvents watcher for the whole run: subscribing must not change anything.
+    let watcher = root.watch().unwrap();
     let mut store = Store::open(&data.path().join("index.sqlite")).unwrap();
     let progress = Progress::default();
 
@@ -183,11 +185,32 @@ fn scan_index_hash_leave_source_tree_untouched() {
         (re.counts.added, re.counts.updated, re.counts.removed),
         (0, 0, 0)
     );
+    let part = run_partial_scan(
+        &root,
+        &mut store,
+        &progress,
+        &[oe_source::RelPath::parse("Docs/Nested/Deeper/data.xlsx").unwrap()],
+    )
+    .unwrap();
+    assert_eq!(part.status, ScanStatus::Ok);
+    assert_eq!((part.counts.added, part.counts.removed), (0, 0));
     let c2 = content_job(&root, &mut store, &index);
     assert_eq!(
         (c2.indexed, c2.hashed),
         (0, 0),
         "second content run is a no-op"
+    );
+
+    // Our own activity must not generate change events (reads don't).
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut events = vec![];
+    while let Ok(c) = watcher.try_recv() {
+        events.push(c);
+    }
+    drop(watcher);
+    assert!(
+        events.is_empty(),
+        "scanning/indexing produced FS events: {events:?}"
     );
 
     let after = snapshot(src.path());

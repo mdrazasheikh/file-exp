@@ -10,6 +10,7 @@ oe-content.workspace = true
 oe-core.workspace = true
 oe-source.workspace = true
 oe-scanner.workspace = true
+oe-semantic.workspace = true
 oe-store.workspace = true
 askama.workspace = true
 axum.workspace = true

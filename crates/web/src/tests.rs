@@ -42,6 +42,8 @@ fn state() -> (Arc<AppState>, tempfile::TempDir) {
         progress: Arc::new(Progress::default()),
         content,
         content_progress: Arc::new(ContentProgress::default()),
+        semantic: None,
+        watch_status: Default::default(),
         port: PORT,
     };
     (Arc::new(st), dir)
@@ -80,6 +82,8 @@ async fn all_pages_render() {
         "/versions",
         "/tags",
         "/?tag=nothing",
+        "/?mode=meaning&q=rental+contract",
+        "/?mode=meaning",
         "/scan",
         "/file/1",
         "/static/style.css",

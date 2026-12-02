@@ -37,6 +37,10 @@ deny = [
   { name = "openssl-sys", reason = "TLS: no outbound network" },
   { name = "websocket", reason = "no outbound network" },
   { name = "tungstenite", reason = "no outbound network" },
+  { name = "hf-hub", reason = "downloads models: no outbound network" },
+  { name = "fastembed", reason = "pulls hf-hub/ort download paths: no outbound network" },
+  { name = "ort", reason = "ort-sys downloads ONNX Runtime at build time" },
+  { name = "ort-sys", reason = "downloads ONNX Runtime at build time" },
   { name = "sentry", reason = "telemetry" },
   { name = "opentelemetry", reason = "telemetry" },
 ]

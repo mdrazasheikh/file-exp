@@ -57,12 +57,105 @@ pub fn run_scan(
     } else {
         ScanKind::Incremental
     };
+    execute(store, progress, kind, None, |store, scan_id| {
+        let mut w = Walk::default();
+        w.walk(tree, store, progress, scan_id, &RelPath::root())?;
+        w.finish(store, progress, scan_id, None)
+    })
+}
+
+/// Rescan only the folders affected by `changed` paths (e.g. from the file watcher).
+/// Each changed path's parent folder (or its nearest existing ancestor) is rescanned
+/// recursively; rows under those folders not seen are removed. Falls back to a full
+/// scan when the root itself is affected or there are too many folders.
+pub fn run_partial_scan(
+    tree: &dyn SourceTree,
+    store: &mut Store,
+    progress: &Progress,
+    changed: &[RelPath],
+) -> Result<ScanReport, ScanError> {
+    let targets = resolve_targets(tree, changed);
+    if targets.iter().any(RelPath::is_root) || targets.len() > MAX_PARTIAL_TARGETS {
+        return run_scan(tree, store, progress);
+    }
+    if targets.is_empty() {
+        return Ok(ScanReport {
+            scan_id: 0,
+            status: ScanStatus::Ok,
+            counts: ScanCounts::default(),
+            message: Some("nothing to rescan".into()),
+        });
+    }
+    let shown: Vec<&str> = targets.iter().take(3).map(RelPath::as_str).collect();
+    let mut label = format!("folders: {}", shown.join(", "));
+    if targets.len() > 3 {
+        label.push_str(&format!(" (+{})", targets.len() - 3));
+    }
+    execute(
+        store,
+        progress,
+        ScanKind::Partial,
+        Some(label),
+        |store, scan_id| {
+            let mut w = Walk::default();
+            for t in &targets {
+                w.walk(tree, store, progress, scan_id, t)?;
+            }
+            w.finish(store, progress, scan_id, Some(&targets))
+        },
+    )
+}
+
+const MAX_PARTIAL_TARGETS: usize = 50;
+
+/// Parent folder of each changed path, walked up to an existing folder; nested targets
+/// collapsed into their ancestors.
+fn resolve_targets(tree: &dyn SourceTree, changed: &[RelPath]) -> Vec<RelPath> {
+    let mut dirs: Vec<RelPath> = vec![];
+    for p in changed {
+        let mut d = parent_of(p);
+        loop {
+            if d.is_root() {
+                break;
+            }
+            match tree.stat(&d) {
+                Ok(m) if m.kind == EntryKind::Dir => break,
+                _ => d = parent_of(&d),
+            }
+        }
+        dirs.push(d);
+    }
+    dirs.sort();
+    dirs.dedup();
+    let all = dirs.clone();
+    dirs.retain(|d| {
+        !all.iter()
+            .any(|a| a != d && (a.is_root() || d.as_str().starts_with(&format!("{}/", a.as_str()))))
+    });
+    dirs
+}
+
+fn parent_of(p: &RelPath) -> RelPath {
+    match p.as_str().rfind('/') {
+        Some(i) => RelPath::parse(&p.as_str()[..i]).unwrap_or_default(),
+        None => RelPath::root(),
+    }
+}
+
+/// Shared bookkeeping around one scan run.
+fn execute(
+    store: &mut Store,
+    progress: &Progress,
+    kind: ScanKind,
+    label: Option<String>,
+    body: impl FnOnce(&mut Store, i64) -> Result<(), Abort>,
+) -> Result<ScanReport, ScanError> {
     let scan_id = store.begin_scan(kind)?;
     progress.start(scan_id);
-    let result = walk_and_sync(tree, store, progress, scan_id);
+    let result = body(store, scan_id);
     let counts = progress.counts();
     let (status, message) = match &result {
-        Ok(()) => (ScanStatus::Ok, None),
+        Ok(()) => (ScanStatus::Ok, label),
         Err(Abort::Fatal(m)) => (ScanStatus::Failed, Some(m.clone())),
         Err(Abort::Store(e)) => (ScanStatus::Failed, Some(e.to_string())),
     };
@@ -92,84 +185,114 @@ impl From<oe_store::StoreError> for Abort {
     }
 }
 
-fn walk_and_sync(
-    tree: &dyn SourceTree,
-    store: &mut Store,
-    progress: &Progress,
-    scan_id: i64,
-) -> Result<(), Abort> {
-    let root = RelPath::root();
-    let root_listing = tree.read_dir(&root).map_err(|e| {
-        Abort::Fatal(format!(
-            "cannot list root {}: {e}",
-            tree.root_display().display()
-        ))
-    })?;
-    if root_listing.entries.is_empty() && store.file_count()? > 0 {
-        return Err(Abort::Fatal(format!(
-            "root {} is empty but the index is not; is OneDrive available? Index left unchanged.",
-            tree.root_display().display()
-        )));
-    }
+#[derive(Default)]
+struct Walk {
+    errors: Vec<(String, String)>,
+    failed_dirs: Vec<String>,
+    batch: Vec<FileRecord>,
+}
 
-    let mut errors: Vec<(String, String)> = Vec::new();
-    let mut failed_dirs: Vec<String> = Vec::new();
-    let mut batch: Vec<FileRecord> = Vec::with_capacity(BATCH_SIZE);
-    let mut stack: Vec<RelPath> = Vec::new();
-    let mut pending = Some(root_listing);
-
-    loop {
-        let listing = match pending.take() {
-            Some(l) => l,
-            None => {
-                let Some(dir) = stack.pop() else { break };
-                match tree.read_dir(&dir) {
-                    Ok(l) => l,
-                    Err(e) => {
-                        progress.add_errors(1);
-                        errors.push((dir.to_string(), e.to_string()));
-                        failed_dirs.push(dir.to_string());
-                        continue;
+impl Walk {
+    /// Recursively list `start` and upsert every file under it.
+    fn walk(
+        &mut self,
+        tree: &dyn SourceTree,
+        store: &mut Store,
+        progress: &Progress,
+        scan_id: i64,
+        start: &RelPath,
+    ) -> Result<(), Abort> {
+        let first = tree.read_dir(start).map_err(|e| {
+            Abort::Fatal(format!(
+                "cannot list {} in {}: {e}",
+                if start.is_root() {
+                    "root"
+                } else {
+                    start.as_str()
+                },
+                tree.root_display().display()
+            ))
+        })?;
+        if start.is_root() && first.entries.is_empty() && store.file_count()? > 0 {
+            return Err(Abort::Fatal(format!(
+                "root {} is empty but the index is not; is OneDrive available? Index left unchanged.",
+                tree.root_display().display()
+            )));
+        }
+        let mut stack: Vec<RelPath> = Vec::new();
+        let mut pending = Some(first);
+        loop {
+            let listing = match pending.take() {
+                Some(l) => l,
+                None => {
+                    let Some(dir) = stack.pop() else { break };
+                    match tree.read_dir(&dir) {
+                        Ok(l) => l,
+                        Err(e) => {
+                            progress.add_errors(1);
+                            self.errors.push((dir.to_string(), e.to_string()));
+                            self.failed_dirs.push(dir.to_string());
+                            continue;
+                        }
                     }
                 }
+            };
+            for err in listing.errors {
+                progress.add_errors(1);
+                self.errors.push((err.rel, err.error.to_string()));
+            }
+            for entry in listing.entries {
+                match entry.meta.kind {
+                    EntryKind::Dir if !is_ignored_dir(&entry.name) => stack.push(entry.rel),
+                    EntryKind::File if !is_ignored_file(&entry.name) => {
+                        self.batch.push(FileRecord::from_facts(FileFacts {
+                            path: entry.rel.as_str(),
+                            size: entry.meta.size,
+                            created: entry.meta.created,
+                            modified: entry.meta.modified,
+                            flags: entry.meta.flags,
+                            is_dataless: entry.meta.is_dataless,
+                        }));
+                        if self.batch.len() >= BATCH_SIZE {
+                            flush(store, scan_id, &mut self.batch, progress)?;
+                        }
+                    }
+                    // Symlinks are never followed; sockets/fifos/ignored entries are skipped.
+                    _ => {}
+                }
+            }
+        }
+        flush(store, scan_id, &mut self.batch, progress)
+    }
+
+    /// Remove rows not seen (everywhere, or only under `targets`), record errors, rebuild
+    /// folder rollups. Folders that could not be listed keep their indexed files.
+    fn finish(
+        mut self,
+        store: &mut Store,
+        progress: &Progress,
+        scan_id: i64,
+        targets: Option<&[RelPath]>,
+    ) -> Result<(), Abort> {
+        for dir in &self.failed_dirs {
+            store.keep_subtree(scan_id, dir)?;
+        }
+        self.errors.truncate(MAX_STORED_ERRORS);
+        store.record_scan_errors(scan_id, &self.errors)?;
+        let removed = match targets {
+            None => store.remove_unseen(scan_id)?,
+            Some(ts) => {
+                let mut n = 0;
+                for t in ts {
+                    n += store.remove_unseen_under(scan_id, t.as_str())?;
+                }
+                n
             }
         };
-        for err in listing.errors {
-            progress.add_errors(1);
-            errors.push((err.rel, err.error.to_string()));
-        }
-        for entry in listing.entries {
-            match entry.meta.kind {
-                EntryKind::Dir if !is_ignored_dir(&entry.name) => stack.push(entry.rel),
-                EntryKind::File if !is_ignored_file(&entry.name) => {
-                    batch.push(FileRecord::from_facts(FileFacts {
-                        path: entry.rel.as_str(),
-                        size: entry.meta.size,
-                        created: entry.meta.created,
-                        modified: entry.meta.modified,
-                        flags: entry.meta.flags,
-                        is_dataless: entry.meta.is_dataless,
-                    }));
-                    if batch.len() >= BATCH_SIZE {
-                        flush(store, scan_id, &mut batch, progress)?;
-                    }
-                }
-                // Symlinks are never followed; sockets/fifos/ignored entries are skipped.
-                _ => {}
-            }
-        }
+        progress.add_removed(removed);
+        store.rebuild_dirs()?;
+        Ok(())
     }
-    flush(store, scan_id, &mut batch, progress)?;
-
-    for dir in &failed_dirs {
-        store.keep_subtree(scan_id, dir)?;
-    }
-    errors.truncate(MAX_STORED_ERRORS);
-    store.record_scan_errors(scan_id, &errors)?;
-    let removed = store.remove_unseen(scan_id)?;
-    progress.add_removed(removed);
-    store.rebuild_dirs()?;
-    Ok(())
 }
 
 fn flush(

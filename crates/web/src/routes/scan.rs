@@ -37,6 +37,7 @@ pub struct RunView {
     pub failed: String,
     pub removed: String,
     pub hashed: String,
+    pub embedded: String,
     pub message: String,
 }
 
@@ -55,6 +56,10 @@ struct ScanPage {
     content_stats: String,
     runs: Vec<RunView>,
     content_failures: Vec<ErrView>,
+    semantic: String,
+    semantic_ok: bool,
+    watch: String,
+    watch_ok: bool,
 }
 
 pub async fn page(State(state): State<Arc<AppState>>) -> WebResult {
@@ -138,6 +143,7 @@ pub async fn page(State(state): State<Arc<AppState>>) -> WebResult {
             failed: human::count(r.failed),
             removed: human::count(r.removed),
             hashed: human::count(r.hashed),
+            embedded: human::count(r.embedded),
             message: r.message.unwrap_or_default(),
         })
         .collect();
@@ -147,7 +153,68 @@ pub async fn page(State(state): State<Arc<AppState>>) -> WebResult {
         .map(|(path, error)| ErrView { path, error })
         .collect();
 
+    let (semantic, semantic_ok) = match &state.semantic {
+        Some(engine) => {
+            let es = store.embedding_stats(
+                engine.embedder.model_name(),
+                oe_semantic::job::NAME_KEY_VERSION,
+            )?;
+            (
+                format!(
+                    "Model {} on {} · {} names and {} documents embedded · pending: {} names, {} documents",
+                    engine.embedder.model_name(),
+                    engine.embedder.device_name(),
+                    human::count(es.names),
+                    human::count(es.content_files),
+                    human::count(es.pending_names),
+                    human::count(es.pending_content)
+                ),
+                true,
+            )
+        }
+        None => (
+            format!(
+                "Embedding model not installed — semantic search is off. Run scripts/fetch-model.sh once \
+                 (downloads {} to the app-data folder; the app itself never downloads), then restart.",
+                oe_semantic::MODEL_NAME
+            ),
+            false,
+        ),
+    };
+    let ws = state
+        .watch_status
+        .lock()
+        .map(|w| w.clone())
+        .unwrap_or_default();
+    let mut watch = if ws.watching {
+        "Watching for changes (FSEvents) — changed folders are rescanned automatically".to_string()
+    } else {
+        "Not watching for changes".to_string()
+    };
+    if ws.periodic_minutes > 0 {
+        watch.push_str(&format!(" · full rescan every {} min", ws.periodic_minutes));
+    }
+    if let Some(t) = ws.last_event {
+        watch.push_str(&format!(" · last change seen {}", view::ago(t)));
+    }
+    if let Some(t) = ws.last_auto_scan {
+        watch.push_str(&format!(
+            " · last automatic scan {} ({})",
+            view::ago(t),
+            ws.last_auto_scan_what
+        ));
+    }
+    if ws.pending > 0 && ws.pending != usize::MAX {
+        watch.push_str(&format!(" · {} change(s) pending", ws.pending));
+    }
+    if let Some(e) = &ws.error {
+        watch.push_str(&format!(" · {e}"));
+    }
     let page = ScanPage {
+        watch_ok: ws.watching,
+        watch,
+        semantic,
+        semantic_ok,
         nav: Nav::new(&state, &store, "scan"),
         root: state.tree.root_display().display().to_string(),
         running: snap.running,
@@ -167,31 +234,65 @@ pub async fn page(State(state): State<Arc<AppState>>) -> WebResult {
 /// Run the content job (index + hash) with its own DB connection. Caller has claimed
 /// `content_progress`; it is released by the job.
 fn content_job(st: &AppState, store: &mut Store) {
-    oe_content::job::run(st.tree.as_ref(), store, &st.content, &st.content_progress);
+    oe_semantic::pipeline::run(
+        st.tree.as_ref(),
+        store,
+        &st.content,
+        st.semantic.as_deref(),
+        &st.content_progress,
+    );
+}
+
+/// What a scan job covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanTarget {
+    Full,
+    /// Changed paths reported by the watcher; their folders are rescanned.
+    Paths(Vec<oe_source::RelPath>),
+}
+
+impl ScanTarget {
+    pub fn describe(&self) -> String {
+        match self {
+            ScanTarget::Full => "full rescan".into(),
+            ScanTarget::Paths(p) => format!("{} changed path(s)", p.len()),
+        }
+    }
+}
+
+/// Run a scan (caller has claimed `progress`; released here), then — if it succeeded —
+/// the content/hash/embedding pipeline. Blocking; call from a worker thread.
+pub fn run_scan_job(st: &AppState, target: ScanTarget) {
+    let result = Store::open(&st.db_path)
+        .map_err(|e| e.to_string())
+        .and_then(|mut store| {
+            let r = match &target {
+                ScanTarget::Full => {
+                    oe_scanner::run_scan(st.tree.as_ref(), &mut store, &st.progress)
+                }
+                ScanTarget::Paths(p) => {
+                    oe_scanner::run_partial_scan(st.tree.as_ref(), &mut store, &st.progress, p)
+                }
+            }
+            .map_err(|e| e.to_string())?;
+            st.progress.release();
+            if r.status == ScanStatus::Ok && st.content_progress.try_claim() {
+                content_job(st, &mut store);
+            }
+            Ok(())
+        });
+    if let Err(e) = result {
+        tracing::error!(error = %e, "scan failed");
+    }
+    st.progress.release();
 }
 
 /// Start an incremental rescan in the background (read-only on the source tree); after a
-/// successful scan, index content and hash local files.
+/// successful scan, index content, hash and embed.
 pub async fn rescan(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     if state.progress.try_claim() {
         let st = state.clone();
-        tokio::task::spawn_blocking(move || {
-            let result = Store::open(&st.db_path)
-                .map_err(|e| e.to_string())
-                .and_then(|mut store| {
-                    let r = oe_scanner::run_scan(st.tree.as_ref(), &mut store, &st.progress)
-                        .map_err(|e| e.to_string())?;
-                    st.progress.release();
-                    if r.status == ScanStatus::Ok && st.content_progress.try_claim() {
-                        content_job(&st, &mut store);
-                    }
-                    Ok(())
-                });
-            if let Err(e) = result {
-                tracing::error!(error = %e, "rescan failed");
-            }
-            st.progress.release();
-        });
+        tokio::task::spawn_blocking(move || run_scan_job(&st, ScanTarget::Full));
     }
     Redirect::to("/scan")
 }

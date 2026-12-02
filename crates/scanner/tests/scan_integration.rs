@@ -1,4 +1,4 @@
-use oe_scanner::{Progress, run_scan};
+use oe_scanner::{Progress, run_partial_scan, run_scan};
 use oe_source::fixture::MemTree;
 use oe_source::{ReadOnlyRoot, RelPath, SourceTree};
 use oe_store::{ScanStatus, SearchQuery, Store};
@@ -106,4 +106,60 @@ fn scans_real_directory() {
             ("top.txt".into(), 5, false)
         ]
     );
+}
+
+fn rel(s: &str) -> RelPath {
+    RelPath::parse(s).unwrap()
+}
+
+#[test]
+fn partial_scan_only_touches_changed_folders() {
+    let tree = MemTree::new();
+    tree.file("A/x.txt", 1, 1);
+    tree.file("A/sub/y.txt", 1, 1);
+    tree.file("B/z.txt", 1, 1);
+    tree.file("C/deep/f.txt", 1, 1);
+    let mut store = Store::open_in_memory().unwrap();
+    let p = Progress::default();
+    run_scan(&tree, &mut store, &p).unwrap();
+
+    tree.file("A/new.txt", 2, 2);
+    tree.remove("A/sub/y.txt");
+    tree.file("A/sub2/w.txt", 3, 3);
+    tree.remove("B/z.txt"); // not reported -> must stay indexed after a partial scan
+
+    let r = run_partial_scan(
+        &tree,
+        &mut store,
+        &p,
+        &[rel("A/new.txt"), rel("A/sub/y.txt"), rel("A/sub2")],
+    )
+    .unwrap();
+    assert_eq!(r.status, ScanStatus::Ok);
+    assert_eq!(r.message.as_deref(), Some("folders: A"));
+    assert_eq!((r.counts.added, r.counts.removed), (2, 1));
+    let paths: Vec<String> = all(&store).into_iter().map(|x| x.0).collect();
+    assert_eq!(
+        paths,
+        [
+            "A/new.txt",
+            "A/sub2/w.txt",
+            "A/x.txt",
+            "B/z.txt",
+            "C/deep/f.txt"
+        ]
+    );
+    assert_eq!(store.scans(1).unwrap()[0].kind, "partial");
+    assert_eq!(store.dir("A").unwrap().unwrap().file_count, 3);
+
+    // A whole folder vanished: walk up to the nearest existing folder (root) -> full scan.
+    tree.remove("C");
+    let r = run_partial_scan(&tree, &mut store, &p, &[rel("C/deep/f.txt")]).unwrap();
+    assert_eq!(store.scans(1).unwrap()[0].kind, "incremental");
+    assert_eq!(
+        r.counts.removed, 2,
+        "full scan also catches unreported B/z.txt"
+    );
+    let paths: Vec<String> = all(&store).into_iter().map(|x| x.0).collect();
+    assert_eq!(paths, ["A/new.txt", "A/sub2/w.txt", "A/x.txt"]);
 }

@@ -2,6 +2,7 @@
 
 mod content;
 mod dirs;
+mod embeddings;
 mod files;
 mod hashes;
 mod migrations;
@@ -13,6 +14,7 @@ mod tags;
 
 pub use content::{ContentRunRow, ContentStateRow, ContentStats, ContentStatus, ContentTask};
 pub use dirs::DirRow;
+pub use embeddings::EmbeddingStats;
 pub use files::{FileRow, UpsertOutcome};
 pub use hashes::{ExactGroup, HashTask};
 pub use related::{CoModified, VersionFamily};

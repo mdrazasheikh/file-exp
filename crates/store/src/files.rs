@@ -174,6 +174,16 @@ impl Store {
         Ok(todo.len() as u64)
     }
 
+    /// Delete rows under `dir` (recursively) not seen in `scan_id` (partial scans).
+    pub fn remove_unseen_under(&mut self, scan_id: i64, dir: &str) -> Result<u64> {
+        let n = self.conn.execute(
+            "DELETE FROM files WHERE last_seen_scan <> ?1
+             AND (parent = ?2 OR substr(parent, 1, length(?2) + 1) = ?2 || '/')",
+            params![scan_id, dir],
+        )?;
+        Ok(n as u64)
+    }
+
     pub fn file(&self, id: i64) -> Result<Option<FileRow>> {
         Ok(self
             .conn

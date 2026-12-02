@@ -77,6 +77,8 @@ pub struct FileView {
     pub snippet: String,
     /// User tags (from our DB), shown as chips.
     pub tags: Vec<TagChip>,
+    /// Semantic similarity, e.g. "84%" (empty outside meaning search / similar files).
+    pub score: String,
 }
 
 impl From<&FileRow> for FileView {
@@ -98,6 +100,7 @@ impl From<&FileRow> for FileView {
             cloud: f.rec.is_dataless,
             snippet: String::new(),
             tags: vec![],
+            score: String::new(),
         }
     }
 }

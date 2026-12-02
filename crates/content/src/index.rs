@@ -139,6 +139,21 @@ impl ContentIndex {
         Ok(out)
     }
 
+    /// The stored (extracted) text of a file, if indexed.
+    pub fn stored_text(&self, file_id: i64) -> Result<Option<String>, IndexError> {
+        let searcher = self.reader.searcher();
+        let term = Term::from_field_u64(self.f_id, file_id as u64);
+        let tq = tantivy::query::TermQuery::new(term, IndexRecordOption::Basic);
+        let top = searcher.search(&tq, &TopDocs::with_limit(1).order_by_score())?;
+        let Some((_, addr)) = top.first() else {
+            return Ok(None);
+        };
+        let d: TantivyDocument = searcher.doc(*addr)?;
+        Ok(d.get_first(self.f_body)
+            .and_then(|v| v.as_str())
+            .map(str::to_string))
+    }
+
     fn parse(&self, query: &str) -> Box<dyn tantivy::query::Query> {
         let mut p = QueryParser::for_index(&self.index, vec![self.f_body]);
         p.set_conjunction_by_default();

@@ -5,6 +5,8 @@ use rusqlite::{OptionalExtension, params};
 pub enum ScanKind {
     Full,
     Incremental,
+    /// Only some folders (triggered by the file watcher).
+    Partial,
 }
 
 impl ScanKind {
@@ -12,6 +14,7 @@ impl ScanKind {
         match self {
             ScanKind::Full => "full",
             ScanKind::Incremental => "incremental",
+            ScanKind::Partial => "partial",
         }
     }
 }

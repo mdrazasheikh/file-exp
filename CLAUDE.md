@@ -8,6 +8,7 @@ Local, read-only explorer for a OneDrive folder synced on macOS. Rust workspace,
 - Never use the OneDrive / Microsoft Graph API or any other cloud/external API. The only data source is the local filesystem.
 - No outbound network calls of any kind: no HTTP client crates (reqwest, ureq, hyper client, isahc, surf, curl, attohttpc, …), no telemetry, no update checks, no CDNs, no web fonts, no externally hosted assets in HTML.
 - `deny.toml` bans HTTP-client crates. Never weaken it. If a new dependency pulls one in transitively, pick a different dependency.
+- **ML models are local files only.** The app loads the embedding model from `<data-dir>/models/<name>/` and never downloads it. `scripts/fetch-model.sh` is a separate, explicitly-run script (pinned revision + sha256) — never call it from the app. `fastembed`, `ort`, `ort-sys` and `hf-hub` are banned (network at build/run time); use `candle` + `tokenizers` (`default-features = false`).
 
 ### 2. STRICTLY READ-ONLY on the indexed tree
 The app must never write, modify, rename, move, delete, touch, or set xattrs/permissions/ACLs on anything under the indexed root. Applies to every component: scanner, rescans, watchers, workers, web server, and all future features.
@@ -41,16 +42,17 @@ The ONLY place the app writes is its data dir: `~/Library/Application Support/on
 | `crates/scanner` (`oe-scanner`) | Walk via `SourceTree`, metadata → `FileRecord`, incremental diff. | Only via `source` |
 | `crates/store` (`oe-store`) | SQLite (`rusqlite`, bundled, FTS5), migrations, queries (incl. content state, hashes, related files, tags). Writes to app-data dir only. | No |
 | `crates/extract` (`oe-extract`) | Pure bytes → text (txt/md/html, PDF, DOCX/PPTX/ODF, spreadsheets). No I/O. | No |
+| `crates/semantic` (`oe-semantic`) | Embedding model (candle BERT, loaded from local files), embed job, in-memory cosine index. Uses only names (DB) and extracted text (tantivy) — no source reads. | No |
 | `crates/content` (`oe-content`) | Content job: tantivy index in `<data-dir>/content-index/` + blake3 hashing (exact dupes). Reads only via `open_read`. | Only via `source` |
 | `crates/web` (`oe-web`) | `axum` + `askama` templates + embedded CSS. Plain HTML forms, no SPA/JSON API/npm. | Only via `source`/`scanner` |
-| `crates/app` (`onedrive-explorer`) | Binary: `clap` subcommands `scan`, `index`, `serve`, `stats`; config; `tracing`; sets the no-download policy at startup. | Only via `source` |
+| `crates/app` (`onedrive-explorer`) | Binary: `clap` subcommands `scan`, `index`, `embed`, `serve`, `stats`; config; `tracing`; sets the no-download policy at startup. | Only via `source` |
 
 ## Phases
 1. ✅ Metadata scan, incremental rescan, categories, FTS name/path search, probable dupes (size + normalized name), UI pages: Search, Browse, Duplicates, Stats, Scan status, File detail.
 2. ✅ Content search (`tantivy`) for local PDF/DOCX/PPTX/ODF/XLSX(`calamine`)/TXT/MD/HTML (≤ 50 MB, ≤ 1 MB text); exact dupes via size → partial → full `blake3`. Runs automatically after each successful scan. Plan: `docs/PHASE2.md`.
 3. ✅ Related files (same normalized stem across exts; version/series families via `oe_core::related::version_base`, documents only; files modified within ±10 min, bulk windows collapsed) and user tags stored in OUR DB only (`tags`, `file_tags` keyed by relative path). Tags must never be written to files (no xattrs, no Finder tags).
-4. Local embeddings (`fastembed-rs`/`ort`), model files stored locally, no download at runtime without explicit user action.
-5. FSEvents watching (`notify`, wrapped inside `crates/source`) + periodic rescan fallback. Still read-only.
+4. ✅ Local embeddings with `candle` (Metal/CPU) + `multilingual-e5-small` (384-dim): name vectors for all files, content-chunk vectors for local documents; Meaning search + Similar files. Plan: `docs/PHASE4.md`.
+5. ✅ FSEvents watching (`notify` 9, FSEvents only, wrapped in `crates/source` as `ReadOnlyRoot::watch`) → debounced (2 s quiet / 30 s max) partial rescans of changed folders (`run_partial_scan`; root-level or dropped events → full scan) + periodic full rescan (default 60 min). Only while serving. Our own scans/indexing produce no FS events (asserted in the snapshot test).
 
 ## Commands
 ```sh
@@ -66,8 +68,10 @@ All five must pass after every change.
 Run:
 ```sh
 cargo run -p onedrive-explorer -- scan  [--root PATH] [--data-dir PATH] [--no-content]
-cargo run -p onedrive-explorer -- index
-cargo run -p onedrive-explorer -- serve [--port 8787]
+cargo run -p onedrive-explorer -- index        # content + hashes + embeddings
+cargo run -p onedrive-explorer -- embed        # embeddings only
+scripts/fetch-model.sh                         # one-time, explicit model download (NOT the app)
+cargo run -p onedrive-explorer -- serve [--port 8787] [--no-watch] [--rescan-minutes N]
 cargo run -p onedrive-explorer -- stats
 scripts/run-sandboxed.sh serve     # under sandbox-exec profile
 ```

@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use oe_content::{ContentIndex, ContentProgress};
 use oe_core::{Config, human};
 use oe_scanner::{Progress, run_scan};
+use oe_semantic::{Embedder, SemanticEngine};
 use oe_source::ReadOnlyRoot;
 use oe_store::{ScanStatus, Store};
 use std::path::PathBuf;
@@ -37,8 +38,10 @@ enum Cmd {
         #[arg(long)]
         no_content: bool,
     },
-    /// Index content and hash local files (without rescanning metadata).
+    /// Index content, hash local files and compute embeddings (without rescanning metadata).
     Index,
+    /// Compute embeddings only (requires the model; see scripts/fetch-model.sh).
+    Embed,
     /// Print index statistics.
     Stats,
     /// Serve the web UI on 127.0.0.1 (never any other interface).
@@ -46,6 +49,12 @@ enum Cmd {
         /// Port on 127.0.0.1. Default: 8787 (or `port` in config.toml).
         #[arg(long)]
         port: Option<u16>,
+        /// Don't watch for file changes (FSEvents).
+        #[arg(long)]
+        no_watch: bool,
+        /// Full incremental rescan every N minutes (0 = off). Default: 60 or config.toml.
+        #[arg(long)]
+        rescan_minutes: Option<u64>,
     },
 }
 
@@ -66,7 +75,7 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let port = match &cli.cmd {
-        Cmd::Serve { port } => *port,
+        Cmd::Serve { port, .. } => *port,
         _ => None,
     };
     let cfg = config::resolve(cli.root, cli.data_dir, port)?;
@@ -104,8 +113,40 @@ fn main() -> Result<()> {
             let root = open_root(&cfg)?;
             index_content(&cfg, &root, &mut store)?;
         }
+        Cmd::Embed => {
+            let Some(engine) = load_engine(&cfg, &store)? else {
+                bail!(
+                    "embedding model not installed in {} — run scripts/fetch-model.sh",
+                    model_dir(&cfg).display()
+                );
+            };
+            let content = open_content_index(&cfg)?;
+            let progress = ContentProgress::default();
+            let r = oe_semantic::job::run(&mut store, &content, &engine.embedder, &progress)?;
+            println!(
+                "embeddings: {} names ({} without meaningful words skipped), {} documents ({} chunks), {} pruned",
+                human::count(r.names),
+                human::count(r.skipped_names),
+                human::count(r.content_files),
+                human::count(r.chunks),
+                human::count(r.pruned)
+            );
+        }
         Cmd::Stats => print_stats(&store)?,
-        Cmd::Serve { .. } => serve(&cfg, store)?,
+        Cmd::Serve {
+            no_watch,
+            rescan_minutes,
+            ..
+        } => {
+            let mut cfg = cfg;
+            if no_watch {
+                cfg.watch = false;
+            }
+            if let Some(m) = rescan_minutes {
+                cfg.rescan_interval_minutes = m;
+            }
+            serve(&cfg, store)?
+        }
     }
     Ok(())
 }
@@ -114,17 +155,41 @@ fn open_root(cfg: &Config) -> Result<ReadOnlyRoot> {
     ReadOnlyRoot::open(&cfg.root).with_context(|| format!("opening root {}", cfg.root.display()))
 }
 
+fn root_watcher(cfg: &Config) -> Result<oe_source::ChangeWatcher> {
+    Ok(open_root(cfg)?.watch()?)
+}
+
 fn open_content_index(cfg: &Config) -> Result<ContentIndex> {
     ContentIndex::open(&cfg.content_index_dir())
         .with_context(|| format!("opening {}", cfg.content_index_dir().display()))
 }
 
+fn model_dir(cfg: &Config) -> PathBuf {
+    cfg.models_dir().join(oe_semantic::MODEL_NAME)
+}
+
+/// Load the embedding model if it is installed. Never downloads (rule 1).
+fn load_engine(cfg: &Config, store: &Store) -> Result<Option<SemanticEngine>> {
+    let dir = model_dir(cfg);
+    if !dir.join("model.safetensors").exists() {
+        tracing::info!(
+            dir = %dir.display(),
+            "embedding model not installed; semantic features off (scripts/fetch-model.sh)"
+        );
+        return Ok(None);
+    }
+    let e = Embedder::load(&dir, oe_semantic::MODEL_NAME)
+        .with_context(|| format!("loading model from {}", dir.display()))?;
+    Ok(Some(SemanticEngine::new(e, store)?))
+}
+
 fn index_content(cfg: &Config, root: &ReadOnlyRoot, store: &mut Store) -> Result<()> {
     let index = open_content_index(cfg)?;
+    let engine = load_engine(cfg, store)?;
     let progress = ContentProgress::default();
     progress.try_claim();
-    tracing::info!("indexing content of local files and hashing for exact duplicates");
-    let row = oe_content::job::run(root, store, &index, &progress);
+    tracing::info!("indexing content, hashing for exact duplicates, embedding");
+    let (row, embed) = oe_semantic::pipeline::run(root, store, &index, engine.as_ref(), &progress);
     println!(
         "content: {} — indexed {}, failed {}, removed {}, hashed {}",
         row.status,
@@ -133,6 +198,16 @@ fn index_content(cfg: &Config, root: &ReadOnlyRoot, store: &mut Store) -> Result
         human::count(row.removed),
         human::count(row.hashed)
     );
+    match embed {
+        Some(Ok(r)) => println!(
+            "embeddings: {} names, {} documents ({} chunks)",
+            human::count(r.names),
+            human::count(r.content_files),
+            human::count(r.chunks)
+        ),
+        Some(Err(e)) => bail!("embedding failed: {e}"),
+        None => {}
+    }
     if let Some(m) = row.message {
         bail!("content job failed: {m}");
     }
@@ -144,7 +219,10 @@ fn serve(cfg: &Config, store: Store) -> Result<()> {
     if store.file_count()? == 0 {
         tracing::warn!("index is empty — open the Scan page and click Rescan, or run `scan`");
     }
+    let semantic = load_engine(cfg, &store)?.map(Arc::new);
     let state = Arc::new(oe_web::AppState {
+        semantic,
+        watch_status: Default::default(),
         store: Mutex::new(store),
         db_path: cfg.db_path(),
         tree: Arc::new(root),
@@ -153,6 +231,21 @@ fn serve(cfg: &Config, store: Store) -> Result<()> {
         content_progress: Arc::new(ContentProgress::default()),
         port: cfg.port,
     });
+    // Read-only change notifications (FSEvents) + periodic fallback rescans.
+    let watcher = if cfg.watch {
+        match root_watcher(cfg) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                tracing::warn!(error = %e, "file watching unavailable; using periodic rescans");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let periodic = (cfg.rescan_interval_minutes > 0)
+        .then(|| std::time::Duration::from_secs(cfg.rescan_interval_minutes * 60));
+    oe_web::watch::spawn(state.clone(), watcher, periodic);
     println!(
         "OneDrive Explorer: http://127.0.0.1:{}/  (Ctrl-C to stop)",
         cfg.port
@@ -213,6 +306,15 @@ fn print_stats(store: &Store) -> Result<()> {
         "probable duplicates (size + name): {} groups, {} redundant",
         human::count(d.groups),
         human::size(d.redundant_bytes)
+    );
+    let es = store.embedding_stats(oe_semantic::MODEL_NAME, oe_semantic::job::NAME_KEY_VERSION)?;
+    println!(
+        "embeddings ({}): {} names, {} documents · pending {} names, {} documents",
+        oe_semantic::MODEL_NAME,
+        human::count(es.names),
+        human::count(es.content_files),
+        human::count(es.pending_names),
+        human::count(es.pending_content)
     );
     println!(
         "version families: {} · tags: {}",

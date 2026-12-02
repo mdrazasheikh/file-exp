@@ -33,6 +33,8 @@ struct FilePage {
     co_modified: Vec<FileView>,
     co_modified_total: u64,
     co_window: &'static str,
+    similar: Vec<FileView>,
+    similar_note: String,
 }
 
 pub struct FileTag {
@@ -85,7 +87,36 @@ pub async fn page(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> We
     let other_formats = view::files(&store.other_formats(&row)?);
     let other_versions = view::files(&store.other_versions(&row)?);
     let co = store.co_modified(&row, CO_WINDOW_SECS)?;
+    let (similar, similar_note) = match &state.semantic {
+        Some(engine) => {
+            let hits = engine.similar(id, 10);
+            let ids: Vec<i64> = hits.iter().map(|h| h.0).collect();
+            let score: std::collections::HashMap<i64, f32> = hits.into_iter().collect();
+            let mut rows = store.filter_ids(&Default::default(), &ids)?;
+            rows.sort_by(|a, b| score[&b.id].total_cmp(&score[&a.id]));
+            let views = rows
+                .iter()
+                .map(|r| {
+                    let mut v = FileView::from(r);
+                    v.score = format!("{:.0}%", score[&r.id] * 100.0);
+                    v
+                })
+                .collect();
+            let basis = if store
+                .content_state(id)?
+                .is_some_and(|c| c.status == "indexed")
+            {
+                "by content"
+            } else {
+                "by name and folder"
+            };
+            (views, basis.to_string())
+        }
+        None => (vec![], String::new()),
+    };
     let page = FilePage {
+        similar,
+        similar_note,
         tags,
         all_tags,
         other_formats,

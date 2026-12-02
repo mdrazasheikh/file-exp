@@ -103,3 +103,6 @@ td.sel, th.sel { width: 24px; padding-right: 0; }
 .bulk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; padding: 10px 12px;
         background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 ul.paths { margin: 6px 0; padding-left: 20px; }
+
+.score { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; color: var(--muted);
+         border: 1px solid var(--line); font-variant-numeric: tabular-nums; }

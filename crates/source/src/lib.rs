@@ -9,6 +9,7 @@ mod meta;
 mod readfile;
 mod readonly_root;
 mod relpath;
+mod watch;
 
 #[cfg(feature = "fixture")]
 pub mod fixture;
@@ -20,6 +21,7 @@ pub use meta::{EntryKind, EntryMeta, SF_DATALESS};
 pub use readfile::{OpenError, ReadOnlyFile};
 pub use readonly_root::ReadOnlyRoot;
 pub use relpath::{RelPath, RelPathError};
+pub use watch::{Change, ChangeWatcher};
 
 use std::io;
 use std::path::{Path, PathBuf};

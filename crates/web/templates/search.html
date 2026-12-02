@@ -7,8 +7,9 @@
     <button type="submit">Search</button>
   </div>
   <div class="modes">
-    <label><input type="radio" name="mode" value="" {% if !content_mode %}checked{% endif %}> Names &amp; paths</label>
+    <label><input type="radio" name="mode" value="" {% if !content_mode && !meaning_mode %}checked{% endif %}> Names &amp; paths</label>
     <label><input type="radio" name="mode" value="content" {% if content_mode %}checked{% endif %}> File contents <span class="muted">(local files only)</span></label>
+    <label><input type="radio" name="mode" value="meaning" {% if meaning_mode %}checked{% endif %}> Meaning <span class="muted">(semantic, any language)</span></label>
   </div>
   <details class="filters" {% if has_filters %}open{% endif %}>
     <summary>Filters</summary>
@@ -43,7 +44,7 @@
   </details>
 </form>
 
-<p class="muted">{{ total }} results{% if content_mode %} · ranked by relevance unless a column is sorted{% endif %}{% if !note.is_empty() %} · {{ note }}{% endif %}</p>
+<p class="muted">{{ total }} results{% if content_mode || meaning_mode %} · ranked by relevance unless a column is sorted{% endif %}{% if !note.is_empty() %} · {{ note }}{% endif %}</p>
 {% include "_pager.html" %}
 <table class="files">
   <thead><tr><th class="sel" title="Select for tagging"></th>{% for h in headers %}<th><a href="{{ h.href }}">{{ h.label }}{{ h.arrow }}</a></th>{% endfor %}</tr></thead>
@@ -51,7 +52,7 @@
   {% for f in files %}
     <tr>
       <td class="sel"><input type="checkbox" name="ids" value="{{ f.id }}" form="bulk" aria-label="Select {{ f.name }}"></td>
-      <td class="name"><a href="{{ f.href }}" title="{{ f.path }}">{{ f.name }}</a>{% for t in f.tags %} <a class="tag" href="{{ t.href }}">{{ t.name }}</a>{% endfor %}{% if f.cloud %} <span class="badge" title="Cloud-only (not downloaded)">cloud</span>{% endif %}{% if !f.snippet.is_empty() %}<div class="snippet">{{ f.snippet|safe }}</div>{% endif %}</td>
+      <td class="name"><a href="{{ f.href }}" title="{{ f.path }}">{{ f.name }}</a>{% for t in f.tags %} <a class="tag" href="{{ t.href }}">{{ t.name }}</a>{% endfor %}{% if f.cloud %} <span class="badge" title="Cloud-only (not downloaded)">cloud</span>{% endif %}{% if !f.score.is_empty() %} <span class="score" title="semantic similarity">{{ f.score }}</span>{% endif %}{% if !f.snippet.is_empty() %}<div class="snippet">{{ f.snippet|safe }}</div>{% endif %}</td>
       <td class="folder"><a href="{{ f.folder_href }}">{{ f.folder }}</a></td>
       <td class="num">{{ f.size }}</td>
       <td class="date">{{ f.modified }}</td>

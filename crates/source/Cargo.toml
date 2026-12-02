@@ -11,6 +11,8 @@ fixture = []
 
 [dependencies]
 libc.workspace = true
+notify.workspace = true
+oe-core.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

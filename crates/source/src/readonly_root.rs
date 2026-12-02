@@ -46,6 +46,13 @@ impl ReadOnlyRoot {
     }
 }
 
+impl ReadOnlyRoot {
+    /// Subscribe to changes under the root (FSEvents). Read-only: no file is opened.
+    pub fn watch(&self) -> io::Result<crate::ChangeWatcher> {
+        crate::watch::start(&self.root)
+    }
+}
+
 impl SourceTree for ReadOnlyRoot {
     fn root_display(&self) -> &Path {
         &self.root
@@ -203,6 +210,33 @@ mod tests {
             root.open_read(&p("missing"), 4),
             Err(OpenError::Io(_))
         ));
+    }
+
+    #[test]
+    fn watcher_reports_changes() {
+        #![allow(
+            clippy::disallowed_methods,
+            reason = "test mutates its own temp fixture"
+        )]
+        use crate::Change;
+        use std::time::{Duration, Instant};
+        let dir = fixture();
+        let root = ReadOnlyRoot::open(dir.path()).unwrap();
+        let w = root.watch().unwrap();
+        std::thread::sleep(Duration::from_millis(300)); // let the stream start
+        std::fs::write(dir.path().join("sub/new.txt"), b"x").unwrap();
+        std::fs::write(dir.path().join("sub/.DS_Store"), b"junk").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut seen = vec![];
+        while Instant::now() < deadline && !seen.iter().any(|p: &String| p == "sub/new.txt") {
+            match w.recv_timeout(Duration::from_millis(500)) {
+                Ok(Change::Paths(p)) => seen.extend(p.into_iter().map(|r| r.to_string())),
+                Ok(Change::Rescan) => seen.push("<rescan>".into()),
+                Err(_) => {}
+            }
+        }
+        assert!(seen.iter().any(|p| p == "sub/new.txt"), "{seen:?}");
+        assert!(!seen.iter().any(|p| p.ends_with(".DS_Store")), "{seen:?}");
     }
 
     #[test]

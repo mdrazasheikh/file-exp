@@ -7,7 +7,7 @@ A local, **read-only** explorer for your OneDrive folder on macOS. It indexes fi
 - **Doesn't download cloud-only files.** Only files already on your Mac are read for content. Cloud-only ("dataless") files are skipped, and the app also sets a macOS kernel policy (`IOPOL_MATERIALIZE_DATALESS_FILES_OFF`) at startup, so any accidental access to a cloud-only file fails instead of downloading it. The app refuses to start if that policy can't be set.
 - **One accepted side effect:** reading a file's content makes macOS update its *last-access time* (atime), because the volume isn't mounted with `noatime`. Nothing else changes: not content, mtime, ctime, permissions or xattrs. Each file version is read once, because indexing is incremental.
 
-It writes only to `~/Library/Application Support/onedrive-explorer/` (`index.sqlite`, `content-index/`, optional `config.toml`).
+It writes only to `~/Library/Application Support/onedrive-explorer/` (`index.sqlite`, `content-index/`, `models/`, optional `config.toml`).
 
 ## Requirements
 
@@ -24,8 +24,11 @@ cargo build --release
 #    indexing + hashing of local files. Add --no-content to skip the second part.
 ./target/release/onedrive-explorer scan
 
-# Content indexing + hashing only (no metadata rescan)
+# Content indexing + hashing + embeddings only (no metadata rescan)
 ./target/release/onedrive-explorer index
+
+# Embeddings only
+./target/release/onedrive-explorer embed
 
 # 2. Serve the UI
 ./target/release/onedrive-explorer serve          # --port 8787 by default
@@ -68,6 +71,8 @@ onedrive-explorer --root ~/Library/CloudStorage/OneDrive-Personal --data-dir /pa
 # ~/Library/Application Support/onedrive-explorer/config.toml
 root = "/Users/me/Library/CloudStorage/OneDrive-Personal"
 port = 8787
+watch = true                   # FSEvents change watching while serving
+rescan_interval_minutes = 60   # periodic full rescan while serving (0 = off)
 ```
 
 The data dir and the root must not contain each other. If they do, startup fails. Logging goes to stderr; set the level with `RUST_LOG` (e.g. `RUST_LOG=debug`).
@@ -82,7 +87,7 @@ The data dir and the root must not contain each other. If they do, startup fails
 | **Versions** | Documents in the same folder whose names differ only by version markers (`v2`, `final`, `draft`, `rev 3`, `(2)`) or dates. Both edited versions and dated series (monthly statements, invoices) show up here. |
 | **Tags** | Your tags with file counts. Rename (renaming onto an existing tag merges the two), delete, and review tagged paths that are no longer in the index. |
 | **Stats** | Totals, size by category, % cloud-only, searchable files, exact-duplicate totals, largest files and folders, last scan. |
-| **Scan** | Live progress, the **Rescan** button, scan history and per-scan errors. Content job: progress, **Index content now** / **Cancel**, run history, and files whose text couldn't be extracted. |
+| **Scan** | Live progress, the **Rescan** button, watcher status, scan history (full, incremental, partial) and per-scan errors. Content job: progress, **Index content now** / **Cancel**, run history, and files whose text couldn't be extracted. |
 | **File** | Full metadata, full path with a copy button, tags (add and remove), content-index status, blake3 hash, **related files** (same name in other formats, other versions, files modified within 10 minutes), exact and probable duplicates, and **Reveal in Finder** (`open -R`, which only selects the file in Finder). |
 
 ## How scanning works
@@ -100,6 +105,40 @@ The data dir and the root must not contain each other. If they do, startup fails
 - **Incremental:** a file is re-read only when its size or mtime changes. Files that are deleted are removed from the index. A file that becomes cloud-only keeps its indexed text.
 - **Exact duplicates:** only files that share their size with another local file are hashed. First a blake3 of the first and last 64 KiB, then a full blake3 only when those match.
 - **Failures:** corrupt or encrypted documents are recorded per file version and listed on the Scan page. PDF parsing runs with a panic guard and a 30 s timeout.
+
+## Keeping the index up to date
+
+While `serve` is running:
+
+- **Watching (FSEvents):** the app subscribes to change notifications for the root. Watching only receives events; it never opens or touches files.
+  - Junk files and ignored folders (`.DS_Store`, `~$*`, `.git`, …) are filtered out.
+  - Events are debounced: the rescan starts once there's been 2 s without new changes, or after 30 s at most during constant activity.
+  - Only the affected folders are rescanned (a *partial* scan). New, changed and removed files are picked up there, then content indexing, hashing and embeddings run for just those files.
+  - A change at the top level of the root, or a notice from macOS that events were dropped, triggers a full incremental scan instead.
+- **Periodic rescan:** a full incremental scan runs every 60 minutes as a fallback, for example when OneDrive changes a file's cloud-only status without sending an event.
+- **Options:** `serve --no-watch` turns watching off; `serve --rescan-minutes N` changes the interval (0 = off). Both can also be set in `config.toml`.
+- **Status:** the Scan page shows whether watching is active, when the last change and the last automatic scan happened, and whether any changes are pending. Partial scans appear in the history as `partial`, with the folders they covered.
+
+## Semantic search (optional, local model)
+
+Meaning search and "Similar files" use a local embedding model, `intfloat/multilingual-e5-small`: 384-dim, German + English, about 450 MB. It runs on the Mac's GPU via [candle](https://github.com/huggingface/candle).
+
+**Install the model once.** The app itself never downloads anything:
+
+```sh
+scripts/fetch-model.sh   # pinned revision + sha256 check → <data-dir>/models/multilingual-e5-small/
+```
+
+Without the model, everything else works and the semantic features show "model not installed".
+
+- **What is embedded:**
+  - the folder path and name of every file, so it also covers cloud-only files;
+  - up to 8 text chunks of each locally indexed document.
+- **Skipped names:** names without real words (`IMG_1865.JPG`, `20210414_150942.jpg`) aren't embedded, because they would match every query.
+- **When it runs:** automatically after each scan's content job, and incrementally, so only new, renamed or changed files are embedded. The first run over ~93k names took about 3.5 minutes on Metal.
+- **Search → Meaning:** finds files by meaning in any language, e.g. "rental contract" also finds `Wohnungsgeberbestätigung.pdf`. Results show a similarity score.
+- **File page → Similar files:** nearest files by content when the file is local and indexed, otherwise by name and folder.
+- **Memory:** the server uses about 1.4 GB of RAM with the model loaded.
 
 ## Related files and tags
 
@@ -123,6 +162,7 @@ crates/scanner  walker + incremental sync + read-only snapshot test
 crates/store    SQLite schema/migrations, FTS5 search, duplicates, stats, content state, hashes
 crates/extract  bytes → text for supported document types (no I/O)
 crates/content  content job: tantivy indexer + blake3 hasher (reads only via open_read)
+crates/semantic local embeddings (candle BERT), embed job, in-memory cosine index (no source reads)
 crates/web      axum + askama UI, embedded CSS/JS, local-only guards
 crates/app      `onedrive-explorer` binary (scan / serve / stats)
 ```
@@ -134,5 +174,5 @@ Read-only enforcement in tests: `crates/scanner/tests/readonly_snapshot.rs` snap
 1. ✅ Metadata index, search, browse, probable duplicates, stats
 2. ✅ Content search (tantivy) for locally available files; exact duplicates via blake3
 3. ✅ Related files (other formats, versions & series, co-modified); user tags stored in our DB only
-4. Local semantic similarity (local embedding model)
-5. FSEvents change watching (still read-only)
+4. ✅ Local semantic similarity (multilingual-e5-small via candle; Meaning search, Similar files)
+5. ✅ FSEvents change watching with debounced partial rescans + periodic fallback (still read-only)

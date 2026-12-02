@@ -58,6 +58,7 @@ pub struct ContentRunRow {
     pub failed: u64,
     pub removed: u64,
     pub hashed: u64,
+    pub embedded: u64,
     pub message: Option<String>,
 }
 
@@ -69,8 +70,14 @@ fn ext_filter(exts: &[&str]) -> (String, Vec<Value>) {
     )
 }
 
-const TODO_WHERE: &str = "f.is_dataless = 0 AND f.size <= ? AND {EXT} AND (
-      c.file_id IS NULL OR c.path <> f.path OR c.size <> f.size OR c.modified IS NOT f.modified)";
+fn todo_where(ext_sql: &str) -> String {
+    format!(
+        "f.is_dataless = 0 AND f.size <= ? AND {ext_sql} AND NOT ({}) AND (
+          c.file_id IS NULL OR c.path <> f.path OR c.size <> f.size
+          OR c.modified IS NOT f.modified)",
+        oe_core::ignore::content_excluded_sql("f.path")
+    )
+}
 
 impl Store {
     /// Local (non-dataless) files with a supported extension whose current version has not
@@ -87,7 +94,7 @@ impl Store {
             "SELECT f.id, f.path, f.ext, f.size, f.modified FROM files f
              LEFT JOIN content_state c ON c.file_id = f.id
              WHERE {} AND f.id > ? ORDER BY f.id LIMIT ?",
-            TODO_WHERE.replace("{EXT}", &ext_sql)
+            todo_where(&ext_sql)
         );
         let mut all = vec![Value::Integer(max_size as i64)];
         all.append(&mut params);
@@ -113,7 +120,7 @@ impl Store {
         let sql = format!(
             "SELECT count(*) FROM files f LEFT JOIN content_state c ON c.file_id = f.id
              WHERE {}",
-            TODO_WHERE.replace("{EXT}", &ext_sql)
+            todo_where(&ext_sql)
         );
         let mut all = vec![Value::Integer(max_size as i64)];
         all.append(&mut params);
@@ -149,14 +156,15 @@ impl Store {
         Ok(())
     }
 
-    /// `content_state` rows whose file is gone (or whose rowid now belongs to another path).
-    /// Their tantivy documents must be deleted. Files that merely became cloud-only keep
-    /// their indexed content.
+    /// `content_state` rows whose file is gone (or whose rowid now belongs to another path),
+    /// or whose path is now content-excluded. Their tantivy documents must be deleted.
+    /// Files that merely became cloud-only keep their indexed content.
     pub fn content_orphans(&self) -> Result<Vec<i64>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(&format!(
             "SELECT c.file_id FROM content_state c LEFT JOIN files f ON f.id = c.file_id
-             WHERE f.id IS NULL OR f.path <> c.path",
-        )?;
+             WHERE f.id IS NULL OR f.path <> c.path OR {}",
+            oe_core::ignore::content_excluded_sql("c.path")
+        ))?;
         let rows = st
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
@@ -261,7 +269,8 @@ impl Store {
 
     pub fn content_runs(&self, limit: u32) -> Result<Vec<ContentRunRow>> {
         let mut st = self.conn.prepare(
-            "SELECT id, started_at, finished_at, status, indexed, failed, removed, hashed, message
+            "SELECT id, started_at, finished_at, status, indexed, failed, removed, hashed, message,
+                    embedded
              FROM content_runs ORDER BY id DESC LIMIT ?1",
         )?;
         let rows = st
@@ -276,6 +285,7 @@ impl Store {
                     removed: r.get(6)?,
                     hashed: r.get(7)?,
                     message: r.get(8)?,
+                    embedded: r.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -306,6 +316,7 @@ mod tests {
                 rec("b.pdf", 10, 1),
                 rec("c.jpg", 10, 1),
                 rec("big.txt", 1000, 1),
+                rec("app/node_modules/pkg/readme.txt", 10, 1),
                 dataless("cloud.txt"),
             ],
         )

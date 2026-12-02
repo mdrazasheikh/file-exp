@@ -53,32 +53,20 @@ impl Store {
         Ok(rows)
     }
 
-    /// Other versions: same version-family key, different normalized stem.
+    /// Other versions: same folder, same version-family key, different normalized stem.
+    /// (Same-named files in other folders are copies — see duplicates.)
     pub fn other_versions(&self, f: &FileRow) -> Result<Vec<FileRow>> {
         let Some(base) = &f.rec.base_stem else {
             return Ok(vec![]);
         };
-        let n: u64 = self.conn.query_row(
-            "SELECT count(*) FROM files WHERE base_stem = ?1",
-            [base],
-            |r| r.get(0),
-        )?;
-        let same_folder_only = n > BROAD;
         let mut st = self.conn.prepare(&format!(
             "SELECT {FILE_COLS} FROM files
-             WHERE base_stem = ?1 AND stem_norm <> ?2 AND id <> ?3 AND (?4 = 0 OR parent = ?5)
-             ORDER BY parent = ?5 DESC, modified DESC LIMIT ?6"
+             WHERE parent = ?1 AND base_stem = ?2 AND stem_norm <> ?3 AND id <> ?4
+             ORDER BY modified DESC LIMIT ?5"
         ))?;
         let rows = st
             .query_map(
-                params![
-                    base,
-                    f.rec.stem_norm,
-                    f.id,
-                    same_folder_only,
-                    f.rec.parent,
-                    LIMIT
-                ],
+                params![f.rec.parent, base, f.rec.stem_norm, f.id, LIMIT],
                 file_row,
             )?
             .collect::<rusqlite::Result<_>>()?;
@@ -169,6 +157,7 @@ mod tests {
                 rec("Work/Budget v2.xlsx", 10, 2000),
                 rec("Work/Budget FINAL.xlsx", 10, 3000),
                 rec("Other/budget.docx", 10, 50_000),
+                rec("Other/Budget v9.xlsx", 10, 60_000),
                 rec("Work/Notes.txt", 10, 1200),
                 rec("Photos/IMG_0001.jpg", 10, 1050),
                 rec("Photos/IMG_0002.jpg", 10, 9_999),
@@ -215,10 +204,13 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(s.version_family_count().unwrap(), 1);
+        // Same-folder only: "Other/Budget v9.xlsx" is not a version of Work/Budget.xlsx,
+        // but Other/ has its own family (budget.docx + Budget v9.xlsx).
+        assert_eq!(s.version_family_count().unwrap(), 2);
         let fam = s.version_families(1, 10).unwrap();
-        assert_eq!(fam[0].base_stem, "budget");
-        assert_eq!(fam[0].files.len(), 4);
+        let work = fam.iter().find(|f| f.parent == "Work").unwrap();
+        assert_eq!(work.base_stem, "budget");
+        assert_eq!(work.files.len(), 4);
     }
 
     #[test]

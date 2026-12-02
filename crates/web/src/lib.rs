@@ -4,6 +4,7 @@
 mod guard;
 mod routes;
 mod view;
+pub mod watch;
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -24,6 +25,10 @@ pub struct AppState {
     /// Full-text index of local file contents.
     pub content: Arc<ContentIndex>,
     pub content_progress: Arc<ContentProgress>,
+    /// Embedding model + vectors; `None` when the model is not installed.
+    pub semantic: Option<Arc<oe_semantic::SemanticEngine>>,
+    /// File watcher / periodic rescan status (shown on the Scan page).
+    pub watch_status: Mutex<watch::WatchStatus>,
     pub port: u16,
 }
 

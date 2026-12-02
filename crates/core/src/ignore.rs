@@ -20,6 +20,33 @@ const IGNORED_FILES: &[&str] = &[
     "Thumbs.db",
 ];
 
+/// Folders whose files are never read for content (names stay searchable). Dependency and
+/// VCS folders hold thousands of machine-generated files that drown real results.
+pub const CONTENT_EXCLUDED_DIRS: &[&str] = &["node_modules", ".git"];
+
+/// True if any folder component of a relative path is content-excluded.
+pub fn content_excluded(path: &str) -> bool {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    parts.pop(); // file name
+    parts.iter().any(|p| CONTENT_EXCLUDED_DIRS.contains(p))
+}
+
+/// SQL condition (for column `col`) that is true when the path is content-excluded.
+/// Mirrors [`content_excluded`]; LIKE wildcards in folder names are escaped.
+pub fn content_excluded_sql(col: &str) -> String {
+    CONTENT_EXCLUDED_DIRS
+        .iter()
+        .map(|d| {
+            let d = d
+                .replace('\\', "\\\\")
+                .replace('_', "\\_")
+                .replace('%', "\\%");
+            format!("({col} LIKE '{d}/%' ESCAPE '\\' OR {col} LIKE '%/{d}/%' ESCAPE '\\')")
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
 /// Returns true if a file with this name should be skipped.
 pub fn is_ignored_file(name: &str) -> bool {
     IGNORED_FILES.contains(&name)
@@ -66,6 +93,17 @@ mod tests {
         ] {
             assert!(!is_ignored_file(n), "{n:?} should be kept");
         }
+    }
+
+    #[test]
+    fn content_exclusion() {
+        assert!(content_excluded("code/app/node_modules/x/package.json"));
+        assert!(content_excluded("node_modules/a.json"));
+        assert!(!content_excluded("node_modules.txt"));
+        assert!(!content_excluded("docs/my_node_modules_notes.md"));
+        assert!(!content_excluded("a/b.txt"));
+        let sql = content_excluded_sql("p");
+        assert!(sql.contains(r"node\_modules/%' ESCAPE '\'"), "{sql}");
     }
 
     #[test]

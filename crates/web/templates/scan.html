@@ -4,6 +4,7 @@
 {% block content %}
 <h1>Scan</h1>
 <p>Root: <code>{{ root }}</code> (read-only)</p>
+<p class="{% if watch_ok %}muted{% else %}live{% endif %}">{{ watch }}</p>
 {% if running %}
 <p class="live">Scanning… {{ live }}</p>
 {% endif %}
@@ -36,18 +37,20 @@
 <p class="live">{{ content_live }}</p>
 <form method="post" action="/content/cancel"><button type="submit">Cancel</button></form>
 {% else %}
-<form method="post" action="/content/run"><button type="submit" {% if running %}disabled{% endif %}>Index content now</button></form>
+<form method="post" action="/content/run"><button type="submit" {% if running %}disabled{% endif %}>Index content &amp; embeddings now</button></form>
 {% endif %}
+<h3>Semantic search</h3>
+<p class="{% if semantic_ok %}muted{% else %}live{% endif %}">{{ semantic }}</p>
 {% if !runs.is_empty() %}
 <table class="files">
-  <thead><tr><th>#</th><th>Started</th><th>Status</th><th>Duration</th><th class="num">Indexed</th><th class="num">Failed</th><th class="num">Removed</th><th class="num">Hashed</th></tr></thead>
+  <thead><tr><th>#</th><th>Started</th><th>Status</th><th>Duration</th><th class="num">Indexed</th><th class="num">Failed</th><th class="num">Removed</th><th class="num">Hashed</th><th class="num">Embedded</th></tr></thead>
   <tbody>
   {% for r in runs %}
   <tr>
     <td>{{ r.id }}</td><td class="date">{{ r.started }}</td>
     <td class="st-{{ r.status }}">{{ r.status }}{% if !r.message.is_empty() %} <span class="muted">— {{ r.message }}</span>{% endif %}</td>
     <td>{{ r.duration }}</td><td class="num">{{ r.indexed }}</td><td class="num">{{ r.failed }}</td>
-    <td class="num">{{ r.removed }}</td><td class="num">{{ r.hashed }}</td>
+    <td class="num">{{ r.removed }}</td><td class="num">{{ r.hashed }}</td><td class="num">{{ r.embedded }}</td>
   </tr>
   {% endfor %}
   </tbody>
