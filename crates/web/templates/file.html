@@ -74,7 +74,7 @@
 <h2>Exact duplicates (identical content)</h2>
 <table class="files compact">
   {% for d in exact_dupes %}
-  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a></td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="date">{{ d.modified }}</td></tr>
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a></td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="num">{{ d.size }}</td><td class="date">{{ d.modified }}</td></tr>
   {% endfor %}
 </table>
 {% endif %}
@@ -82,7 +82,7 @@
 <h2>Probable duplicates</h2>
 <table class="files compact">
   {% for d in dupes %}
-  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="date">{{ d.modified }}</td></tr>
+  <tr><td class="name"><a href="{{ d.href }}">{{ d.name }}</a>{% if d.cloud %} <span class="badge">cloud</span>{% endif %}</td><td class="folder"><a href="{{ d.folder_href }}">{{ d.folder }}</a></td><td class="num">{{ d.size }}</td><td class="date">{{ d.modified }}</td></tr>
   {% endfor %}
 </table>
 {% endif %}

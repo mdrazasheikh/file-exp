@@ -22,6 +22,7 @@
     <tr>
       <td class="name"><a href="{{ f.href }}">{{ f.name }}</a>{% if f.cloud %} <span class="badge">cloud</span>{% endif %}</td>
       <td class="folder"><a href="{{ f.folder_href }}">{{ f.folder }}</a></td>
+      <td class="num">{{ f.size }}</td>
       <td class="date">{{ f.modified }}</td>
     </tr>
     {% endfor %}

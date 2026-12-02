@@ -480,3 +480,31 @@ async fn stats_nest_subcategories_under_documents() {
     assert!(docs < text && docs < pdfs, "parent row first");
     assert!(!body.contains("cat=spreadsheets"), "empty ones are hidden");
 }
+
+#[tokio::test]
+async fn duplicate_listings_show_file_sizes() {
+    let (s, _d) = state();
+    let (_, body) = get(&s, "/dupes", HOST).await;
+    // Two exact groups of two: the .docx pair (100 B) and the minutes (47 B).
+    assert_eq!(body.matches("<section class=\"group\">").count(), 2);
+    for size in ["100 B", "47 B"] {
+        let cell = format!("<td class=\"num\">{size}</td>");
+        assert_eq!(body.matches(&cell).count(), 2, "{size}: {body}");
+    }
+    let (_, body) = get(&s, "/dupes?kind=probable", HOST).await;
+    assert_eq!(body.matches("<td class=\"num\">100 B</td>").count(), 2);
+
+    let id_of = |name: &str| {
+        let q = oe_store::SearchQuery {
+            text: name.into(),
+            per_page: 1,
+            ..Default::default()
+        };
+        s.store.lock().unwrap().search(&q).unwrap().items[0].id
+    };
+    for name in ["copy-of-minutes.md", "Q3 Report (1).docx"] {
+        let (_, body) = get(&s, &format!("/file/{}", id_of(name)), HOST).await;
+        let dupes = &body[body.find("uplicates").expect(name)..];
+        assert!(dupes.contains("<td class=\"num\">"), "{name}");
+    }
+}
